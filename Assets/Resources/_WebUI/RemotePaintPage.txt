@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Zone paint</title>
+<style>
+  :root {
+    --bg-main: #15171c;
+    --bg-panel: #1b1f28;
+    --bg-btn: #2b3140;
+    --bg-tray: #1d2026ee;
+    --accent: #3563d6;
+    --accent-border: #4b78ea;
+    --border: #3d4559;
+    --text-main: #e8eaf0;
+    --panel-width: 340px;
+    --tray-btn-size: 54px;
+    --radius: 12px;
+    --radius-tray: 16px;
+  }
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg-main); color: var(--text-main); font: 15px -apple-system, Helvetica, Arial, sans-serif; overflow: hidden; }
+  button, select, input { font: inherit; color: inherit; }
+  button { min-height: 42px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-btn); touch-action: manipulation; }
+  button.on { background: var(--accent); border-color: var(--accent-border); color: #fff; }
+  button:disabled { opacity: .35; }
+  button:active:not(:disabled) { filter: brightness(1.25); }
+  select, input[type=text] { background: #1f2430; border: 1px solid #3d4559; border-radius: 8px; padding: 6px; min-height: 38px; }
+  input[type=range] { flex: 1; min-width: 0; height: 34px; }
+
+  #app { height: 100%; display: flex; flex-direction: column; }
+  #top { flex: none; display: flex; gap: 6px; align-items: center; padding: 8px; overflow-x: auto; touch-action: pan-x; border-bottom: 1px solid #2d3445; }
+  #top button { flex: none; }
+  #top .sep { flex: none; width: 1px; height: 24px; background: #3a4150; margin: 0 2px; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #stage { position: relative; flex: 2 1 0; min-width: 0; touch-action: none; overflow: hidden; background: #1c1f26; }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; touch-action: none; }
+  #side { flex: 0 0 var(--panel-width); min-width: 0; max-width: 100%; overflow-y: auto; padding: 8px; border-left: 1px solid #2d3445; }
+  @media (orientation: portrait) { #main { flex-direction: column; } #side { max-width: none; height: 46%; flex: none; border-left: 0; border-top: 1px solid #2d3445; } }
+
+  .grp { background: var(--bg-panel); border: 1px solid #2d3445; border-radius: var(--radius); padding: 8px; margin-bottom: 8px; }
+  .grp h4 { margin: 0 0 6px; font-size: 13px; opacity: .7; font-weight: 600; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btns button { flex: 1; min-width: 64px; padding: 8px 6px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { width: 76px; opacity: .8; flex: none; }
+  .row b { width: 46px; text-align: right; font-weight: 600; flex: none; }
+  .slot { display: flex; align-items: center; gap: 6px; margin: 5px 0; padding: 4px; border-radius: 10px; border: 2px solid transparent; }
+  .slot.on { border-color: var(--accent-border); background: #232a3a; }
+  .slot select { flex: 1; min-width: 0; }
+  .sw { width: 26px; height: 26px; border-radius: 6px; flex: none; border: 1px solid #0006; }
+  .uc::after { content: ' (under construction)'; color: #ffb454; font-size: .82em; }
+  .hint { opacity: .55; font-size: 13px; margin: 6px 2px; }
+
+  /* the floating tray: it sits on one of the four outer edges of the stage (data-dock) */
+  #tray { position: absolute; background: var(--bg-tray); border: 1px solid #2c313a; border-radius: var(--radius-tray); padding: 6px; z-index: 5; touch-action: none; display: flex; gap: 4px; }
+  #tray[data-dock=left], #tray[data-dock=right] { flex-direction: column; }
+  #grip { flex: none; display: flex; align-items: center; justify-content: center; color: #8d95a3; letter-spacing: 3px; font-size: 12px; touch-action: none; cursor: grab; }
+  #tray[data-dock=left] #grip, #tray[data-dock=right] #grip { height: 22px; }
+  #tray[data-dock=top] #grip, #tray[data-dock=bottom] #grip { width: 26px; }
+  #blocks { display: grid; gap: 6px; }
+  #tray[data-dock=left] #blocks, #tray[data-dock=right] #blocks { grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 8), var(--tray-btn-size)); }
+  #tray[data-dock=top] #blocks, #tray[data-dock=bottom] #blocks { grid-auto-flow: row; grid-template-columns: repeat(var(--cols, 8), var(--tray-btn-size)); }
+  #snap { position: absolute; display: none; border: 2px dashed var(--accent-border); border-radius: 16px; background: #4b78ea22; z-index: 4; pointer-events: none; }
+  .blk { width: var(--tray-btn-size); height: var(--tray-btn-size); border-radius: 13px; background: #272c35; border: 1px solid #353b46; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; }
+  .blk svg { width: 25px; height: 25px; stroke: #dfe3ec; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: #dfe3ec; }
+  .blk .val { font-size: 10px; color: #9aa3b3; margin-top: 2px; line-height: 1; max-width: 50px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .blk.hold, .blk.open, .blk.on { background: var(--accent); border-color: var(--accent-border); }
+  .blk.hold .val, .blk.open .val { color: #fff; }
+  .blk.off { opacity: .35; }
+
+  #views { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 6px; z-index: 6; touch-action: none; }
+  #views button { background: #2b3140ee; padding: 6px 14px; }
+
+  #bubble, #pop { position: absolute; display: none; background: #0d0f13f2; border: 1px solid #3d4559; border-radius: 16px; padding: 10px 14px; min-width: 150px; z-index: 9; }
+  #bubble { pointer-events: none; }
+  #pop { padding: 8px; z-index: 8; max-height: 80%; overflow-y: auto; touch-action: pan-y; }
+  .t { font-size: 12px; color: #8d95a3; }
+  .v { font-size: 32px; font-weight: 700; line-height: 1.15; }
+  .bar { height: 6px; background: #2c313a; border-radius: 3px; margin-top: 8px; }
+  .bar i { display: block; height: 100%; background: var(--accent-border); border-radius: 3px; }
+  .opt { padding: 9px 12px; border-radius: 9px; font-size: 17px; color: #aab2c0; white-space: nowrap; }
+  .opt.on { background: var(--accent); color: #fff; }
+  .opt .sw { display: inline-block; width: 13px; height: 13px; margin-right: 8px; vertical-align: -1px; }
+  #pop input[type=range] { width: 240px; }
+
+  #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: #000c; padding: 8px 16px; border-radius: 18px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 10; }
+  #status { position: absolute; right: 10px; bottom: 8px; font-size: 12px; color: #8d95a3; pointer-events: none; }
+  #cmp { display: none; position: absolute; left: 50%; top: 56px; transform: translateX(-50%); padding: 6px 12px; background: #5a3a00; border-radius: 10px; font-size: 13px; z-index: 7; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top">
+    <button id="undo">Undo</button><button id="redo">Redo</button>
+    <span class="sep"></span>
+    <button id="save">Save</button><button id="load">Load</button><button id="loadstart">Start</button><button id="saveasset" style="display:none">Save to asset</button>
+    <span class="sep"></span>
+    <button id="dispMap" class="on">Heightmap</button><button id="dispBoard">Board</button>
+    <span class="sep"></span>
+    <button id="fit">Fit</button><button id="refresh">Refresh</button><button id="live">Live: off</button><button id="lift">Refresh on lift</button>
+    <span class="sep"></span>
+    <button id="finger">Finger: pan</button>
+  </div>
+  <div id="main">
+    <div id="stage">
+      <canvas id="cv"></canvas>
+      <div id="snap"></div>
+      <div id="tray" data-dock="left"><div id="grip">&#9679;&#9679;&#9679;</div><div id="blocks"></div></div>
+      <div id="views"></div>
+      <div id="pop"></div>
+      <div id="bubble"></div>
+      <div id="cmp">The brush window is showing the saved brush (Compare). The brush controls are locked.</div>
+      <div id="toast"></div>
+      <div id="status">connecting...</div>
+    </div>
+    <div id="side">
+      <div class="grp"><h4>Tool</h4><div class="btns" id="sMode"></div><div class="btns" id="sShape" style="margin-top:6px"></div></div>
+      <div class="grp"><h4>Brush</h4><div id="sRanges"></div></div>
+      <div class="grp">
+        <h4>Material and slots (tap a slot to paint with it)</h4>
+        <div class="row"><label>Find</label><input type="text" id="matFind" placeholder="filter the library" style="flex:1"></div>
+        <div id="slots"></div>
+        <button id="addslot"><span class="uc">Add slot</span></button>
+      </div>
+      <div class="grp"><h4>View</h4><div id="sView"></div><div class="btns" style="margin-top:6px"><button id="sInvert">Invert raise / lower</button><button id="sQuality">Quality</button></div></div>
+      <div class="hint">Heightmap: the quick flat picture. Board: the game's own look, drawn by a camera; strokes land where the pencil touches the board.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var pin = new URLSearchParams(location.search).get('pin') || '';
+  function url(path, params) {
+    var q = new URLSearchParams(params || {});
+    q.set('pin', pin);
+    return path + '?' + q.toString();
+  }
+  function api(path, params) { return fetch(url(path, params), { cache: 'no-store' }); }
+
+  var S = null;                // latest state from the game
+  var img = null, imgRev = -2, shownRev = -3; // map picture: the rev being fetched and the rev on screen
+  var imgFlip = false;         // the picture on screen was drawn from underneath: it is shown upside down
+  var tiles = [];
+  var view = { s: 1, ox: 0, oy: 0 };
+  var fingerPaints = false, invert = false;
+  var hover = null;            // last pointer position in CSS pixels
+  var seq = Date.now() * 1000;
+  var lastToast = -1;
+  var localVals = {};          // settings changed here a moment ago: they win over the game's answer until it catches up
+
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var stage = document.getElementById('stage');
+  var statusEl = document.getElementById('status');
+
+  var GROUND_MODES = ['Raise', 'Lower', 'Smooth', 'Flatten', 'Paint'];
+  var QUALITY = ['Low', 'High'];
+  var SHAPES = ['Circle', 'Hex', 'Square'];
+  // name, yaw, pitch. Yaw 0 looks from the south edge toward the north; pitch 90 is straight down, negative looks up from underneath.
+  var VIEWS = [['Top', 0, 90], ['Front', 0, 10], ['Left', 270, 10], ['Right', 90, 10], ['Rear', 180, 10], ['Under', 0, -90]];
+
+  function el(id) { return document.getElementById(id); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // ---------------------------------------------------------------- sending settings
+  function mark(k, v) { localVals[k] = { v: v, t: Date.now() }; if (S) S[k] = v; }
+  function applyLocal() {
+    if (!S) return;
+    var now = Date.now();
+    for (var k in localVals) { if (now - localVals[k].t < 800) S[k] = localVals[k].v; }
+  }
+  function set(k, v) { mark(k, v); api('/set', { k: k, v: v }); }
+  var lastSet = {}, pendSet = {}, setTimers = {};
+  function setThrottled(k, v) {
+    mark(k, v);
+    var now = Date.now();
+    if (now - (lastSet[k] || 0) > 60) { lastSet[k] = now; api('/set', { k: k, v: v }); return; }
+    pendSet[k] = v;
+    clearTimeout(setTimers[k]);
+    setTimers[k] = setTimeout(function () { lastSet[k] = Date.now(); api('/set', { k: k, v: pendSet[k] }); }, 60);
+  }
+  function act(k) { api('/set', { k: k, v: 1 }); }
+
+  // ---------------------------------------------------------------- icons
+  var ICON = {
+    raise: '<path d="M12 5 L19 17 H5 Z" fill="currentColor"/>',
+    lower: '<path d="M12 19 L19 7 H5 Z" fill="currentColor"/>',
+    smooth: '<path d="M3 14 Q7 6 12 12 T21 10"/>',
+    flatten: '<path d="M4 9 H20 M4 15 H20"/>',
+    paint: '<path d="M12 3 C7 10 5 12.5 5 15 a7 7 0 0 0 14 0 c0-2.5-2-5-7-12z"/>',
+    circle: '<circle cx="12" cy="12" r="7.5"/>',
+    hex: '<path d="M12 3.5 L19.4 7.8 V16.2 L12 20.5 L4.6 16.2 V7.8 Z"/>',
+    square: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
+    quality: '<path d="M5 18 V14 M10 18 V10 M15 18 V6 M20 18 V3"/>',
+    size: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',
+    hard: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="2 2.5"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/>',
+    power: '<path d="M4 18 L9 10 L13 14 L20 5"/><path d="M15 5 H20 V10"/>',
+    rotate: '<path d="M18.5 8 A7.5 7.5 0 1 0 19.5 14"/><path d="M19 3.5 V8.5 H14"/>',
+    relief: '<path d="M3 19 L9 8 L13 14 L16 10 L21 19 Z"/>',
+    cut: '<path d="M3 19 L9 8 L13 14 L16 10 L21 19 Z" opacity=".45"/><path d="M2 8 H22" stroke-dasharray="3 2"/>',
+    invert: '<path d="M8 4 V20 M8 4 L4.5 8 M8 4 L11.5 8 M16 20 V4 M16 20 L12.5 16 M16 20 L19.5 16"/>',
+    swatch: function (c) { return '<rect x="4" y="4" width="16" height="16" rx="3" fill="' + c + '" stroke="#0008"/>'; }
+  };
+
+  // ---------------------------------------------------------------- the radial blocks
+  // Hold a block and slide up or down. A range block changes its value smoothly; a step block moves through its list
+  // (and a quick tap on a step block goes to the next item). A toggle block switches on a tap.
+  var RANGES = {
+    radius:   { min: 0.25, max: 40, log: true, step: 0.05, dec: 1 },
+    hardness: { min: 0, max: 0.95, step: 0.01, dec: 2 },
+    strength: { min: 0.1, max: 20, step: 0.1, dec: 1 },
+    paint:    { min: 0.1, max: 10, step: 0.1, dec: 1 },
+    rot:      { min: 0, max: 360, step: 1, dec: 0 },
+    relief:   { min: 0.1, max: 3, step: 0.05, dec: 2 },
+    cut:      { min: 0, max: 1, step: 0.01, dec: 2 }
+  };
+  function toNorm(r, v) { return r.log ? Math.log(v / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min); }
+  function fromNorm(r, n) {
+    var v = r.log ? r.min * Math.pow(r.max / r.min, n) : r.min + n * (r.max - r.min);
+    return clamp(Math.round(v / r.step) * r.step, r.min, r.max);
+  }
+  function fmtRange(key, v) {
+    if (key === 'cut') return v > 0.995 ? 'off' : Math.round(v * 100) + '%';
+    return (+v).toFixed(RANGES[key].dec);
+  }
+  function layerIndex() { return S && S.layers.length ? Math.min(S.layer, S.layers.length - 1) : 0; }
+  function strengthKey() { return S && S.mode === 4 ? 'paint' : 'strength'; }
+
+  var DEFS = [
+    { id: 'mode', type: 'step', title: 'Tool', names: function () { return GROUND_MODES; }, get: function () { return S.mode; }, put: function (i) { set('mode', i); },
+      icon: function () { return ICON[['raise', 'lower', 'smooth', 'flatten', 'paint'][S.mode]]; } },
+    { id: 'shape', type: 'step', title: 'Shape', brush: true, names: function () { return SHAPES; }, get: function () { return S.shape; }, put: function (i) { set('shape', i); },
+      icon: function () { return ICON[['circle', 'hex', 'square'][S.shape]]; } },
+    { id: 'layer', type: 'step', title: 'Layer to paint', show: function () { return S.mode === 4; },
+      names: function () { return S.layers.map(function (l) { return l.n; }); }, colors: function () { return S.layers.map(function (l) { return l.c; }); },
+      get: layerIndex, put: function (i) { set('layer', i); },
+      icon: function () { var l = S.layers[layerIndex()]; return ICON.swatch(l ? l.c : '#888'); } },
+    { id: 'quality', type: 'step', title: 'Quality', names: function () { return QUALITY; }, get: function () { return S.quality; }, put: function (i) { set('quality', i); },
+      icon: function () { return ICON.quality; } },
+    { id: 'invert', type: 'toggle', title: 'Invert raise / lower', get: function () { return invert; }, put: function () { invert = !invert; },
+      icon: function () { return ICON.invert; } },
+    { id: 'radius', type: 'range', title: 'Size', brush: true, key: function () { return 'radius'; }, icon: function () { return ICON.size; } },
+    { id: 'hardness', type: 'range', title: 'Hard edge', brush: true, key: function () { return 'hardness'; }, icon: function () { return ICON.hard; } },
+    { id: 'strength', type: 'range', title: 'Strength', brush: true, key: strengthKey, icon: function () { return ICON.power; } },
+    { id: 'rot', type: 'range', title: 'Rotation', brush: true, show: function () { return S.shape !== 0; }, key: function () { return 'rot'; }, icon: function () { return ICON.rotate; } },
+    { id: 'relief', type: 'range', title: 'Hill height (view only)', key: function () { return 'relief'; }, icon: function () { return ICON.relief; } },
+    { id: 'cut', type: 'range', title: 'Hide hills above', key: function () { return 'cut'; }, icon: function () { return ICON.cut; } }
+  ];
+
+  var blocksBox = el('blocks'), tray = el('tray'), grip = el('grip'), bubble = el('bubble'), pop = el('pop'), snapEl = el('snap');
+  var nodes = {};
+  var held = null;     // the block being held (hold = slide to adjust, as before)
+  var opened = null;   // the block whose selection is open (tap): it stays until another selection is made
+
+  function titleOf(def) { return def.id === 'strength' ? (S && S.mode === 4 ? 'Paint speed' : 'Strength') : def.title; }
+  function valueText(def) {
+    if (def.type === 'range') { var k = def.key(); return fmtRange(k, S[k]); }
+    if (def.type === 'toggle') return def.get() ? 'on' : 'off';
+    var names = def.names();
+    return names[def.get()] || '';
+  }
+
+  function buildBlocks() {
+    DEFS.forEach(function (def) {
+      var node = document.createElement('div');
+      node.className = 'blk';
+      node.innerHTML = '<svg viewBox="0 0 24 24"></svg><span class="val"></span>';
+      blocksBox.appendChild(node);
+      nodes[def.id] = { node: node, sig: '' };
+      wireBlock(def, node);
+    });
+  }
+
+  function renderBlocks() {
+    if (!S) return;
+    var visible = 0;
+    DEFS.forEach(function (def) {
+      var n = nodes[def.id], show = !def.show || def.show();
+      n.node.style.display = show ? '' : 'none';
+      if (!show) return;
+      visible++;
+      var locked = def.brush && S.comparing;
+      var icon = def.icon(), text = valueText(def);
+      var cls = 'blk' + (locked ? ' off' : '') + (def.type === 'toggle' && def.get() ? ' on' : '') + (held && held.def === def ? ' hold' : '') + (opened && opened.def === def ? ' open' : '');
+      var sig = icon + '|' + text + '|' + cls;
+      if (sig === n.sig) return;
+      n.sig = sig;
+      n.node.className = cls;
+      n.node.firstChild.innerHTML = icon;
+      n.node.lastChild.textContent = text;
+    });
+    el('cmp').style.display = S.comparing ? 'block' : 'none';
+    layoutTray(visible);
+  }
+
+  // ---- placing a bubble or the open selection beside a block, inside the stage
+  function placeBeside(box, node) {
+    var nr = node.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    var bw = box.offsetWidth, bh = box.offsetHeight, dock = trayPos.dock;
+    var x, y;
+    if (dock === 'left') { x = nr.right - sr.left + 10; y = nr.top - sr.top + nr.height / 2 - bh / 2; }
+    else if (dock === 'right') { x = nr.left - sr.left - 10 - bw; y = nr.top - sr.top + nr.height / 2 - bh / 2; }
+    else if (dock === 'top') { x = nr.left - sr.left + nr.width / 2 - bw / 2; y = nr.bottom - sr.top + 10; }
+    else { x = nr.left - sr.left + nr.width / 2 - bw / 2; y = nr.top - sr.top - 10 - bh; }
+    box.style.left = clamp(x, 6, Math.max(6, sr.width - bw - 6)) + 'px';
+    box.style.top = clamp(y, 6, Math.max(6, sr.height - bh - 6)) + 'px';
+  }
+
+  function showBubble(def, drag) {
+    var html = '<div class="t">' + titleOf(def) + '</div>';
+    if (def.type === 'step') {
+      var names = def.names(), colors = def.colors ? def.colors() : null;
+      for (var i = names.length - 1; i >= 0; i--) html += '<div class="opt' + (i === drag.i ? ' on' : '') + '">' + (colors ? '<span class="sw" style="background:' + colors[i] + '"></span>' : '') + names[i] + '</div>';
+    } else {
+      var k = def.key(), r = RANGES[k];
+      html += '<div class="v">' + fmtRange(k, drag.v) + '</div><div class="bar"><i style="width:' + Math.round(clamp(toNorm(r, drag.v), 0, 1) * 100) + '%"></i></div>';
+    }
+    bubble.innerHTML = html;
+    bubble.style.display = 'block';
+    placeBeside(bubble, held.node);
+  }
+  function hideBubble() { bubble.style.display = 'none'; }
+
+  // ---- tap: the selection opens and stays until you choose
+  function closePop() { pop.style.display = 'none'; pop.innerHTML = ''; var was = opened; opened = null; if (was) { nodes[was.def.id].sig = ''; renderBlocks(); } }
+  function openPop(def, node) {
+    if (opened && opened.def === def) { closePop(); return; }
+    closePop();
+    opened = { def: def, node: node };
+    pop.innerHTML = '';
+    var t = document.createElement('div'); t.className = 't'; t.textContent = titleOf(def); pop.appendChild(t);
+    if (def.type === 'step') {
+      var names = def.names(), colors = def.colors ? def.colors() : null, cur = def.get();
+      for (var i = names.length - 1; i >= 0; i--) {
+        (function (i) {
+          var o = document.createElement('div');
+          o.className = 'opt' + (i === cur ? ' on' : '');
+          o.innerHTML = (colors ? '<span class="sw" style="background:' + colors[i] + '"></span>' : '') + names[i];
+          o.addEventListener('click', function () { def.put(i); closePop(); });
+          pop.appendChild(o);
+        })(i);
+      }
+    } else {
+      var k = def.key(), r = RANGES[k];
+      var v = document.createElement('div'); v.className = 'v'; v.textContent = fmtRange(k, S[k]);
+      var s = document.createElement('input'); s.type = 'range'; s.min = 0; s.max = 1000; s.value = Math.round(clamp(toNorm(r, S[k]), 0, 1) * 1000);
+      s.addEventListener('input', function () { var val = fromNorm(r, s.value / 1000); v.textContent = fmtRange(k, val); setThrottled(k, val); renderBlocks(); });
+      s.addEventListener('change', function () { set(k, fromNorm(r, s.value / 1000)); });
+      pop.appendChild(v); pop.appendChild(s);
+    }
+    pop.style.display = 'block';
+    placeBeside(pop, node);
+    nodes[def.id].sig = '';
+    renderBlocks();
+  }
+
+  // ---- hold: slide up or down to adjust straight away (the old behaviour). A short press that doesn't move is a tap.
+  var HOLD_MS = 260;
+  function wireBlock(def, node) {
+    var drag = null;
+    function arm() {
+      if (!drag || drag.armed) return;
+      drag.armed = true;
+      closePop();
+      if (def.type === 'step') { drag.i0 = def.get(); drag.i = drag.i0; drag.n = def.names().length; }
+      else { var k = def.key(); drag.n0 = toNorm(RANGES[k], S[k]); drag.v = S[k]; }
+      held = { def: def, node: node };
+      node.className = 'blk hold';
+      showBubble(def, drag);
+    }
+    node.addEventListener('pointerdown', function (e) {
+      if (!S || (def.brush && S.comparing)) return;
+      e.preventDefault(); e.stopPropagation();
+      try { node.setPointerCapture(e.pointerId); } catch (x) {}
+      drag = { id: e.pointerId, y0: e.clientY, x0: e.clientX, armed: false, timer: 0 };
+      if (def.type !== 'toggle') drag.timer = setTimeout(arm, HOLD_MS);
+    });
+    node.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.stopPropagation();
+      var dy = drag.y0 - e.clientY;      // up is more
+      if (!drag.armed && def.type !== 'toggle' && Math.abs(dy) + Math.abs(e.clientX - drag.x0) > 10) { clearTimeout(drag.timer); arm(); }
+      if (!drag.armed) return;
+      if (def.type === 'step') {
+        var i = clamp(drag.i0 + Math.round(dy / 40), 0, drag.n - 1);
+        if (i !== drag.i) { drag.i = i; def.put(i); }
+      } else {
+        var k = def.key(), v = fromNorm(RANGES[k], clamp(drag.n0 + dy / 280, 0, 1));
+        if (v !== drag.v) { drag.v = v; setThrottled(k, v); }
+      }
+      showBubble(def, drag);
+      renderBlocks();
+    });
+    function end(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.stopPropagation();
+      clearTimeout(drag.timer);
+      var d = drag; drag = null;
+      if (d.armed) {
+        if (def.type === 'range') set(def.key(), d.v);     // make sure the last value arrives
+        held = null;
+        hideBubble();
+        nodes[def.id].sig = '';
+        renderBlocks();
+      } else if (e.type === 'pointerup') {
+        if (def.type === 'toggle') { closePop(); def.put(); renderBlocks(); }
+        else openPop(def, node);
+      }
+    }
+    node.addEventListener('pointerup', end);
+    node.addEventListener('pointercancel', end);
+  }
+  cv.addEventListener('pointerdown', function () { closePop(); }, true);
+
+  // ---------------------------------------------------------------- the tray: sits on an outer edge of the stage
+  // Drag the handle anywhere; when you let go it snaps to the nearest edge, so it never covers the middle or hides under anything.
+  var trayPos = { dock: 'left', along: 0.12, collapsed: false };
+  try { var saved = JSON.parse(localStorage.getItem('fw-paint-tray2') || 'null'); if (saved && saved.dock) trayPos = saved; } catch (x) {}
+  function saveTray() { try { localStorage.setItem('fw-paint-tray2', JSON.stringify(trayPos)); } catch (x) {} }
+  var EDGE = 8, VIEWS_ROOM = 58;   // gap to the edge; room kept for the six views along the bottom
+
+  function layoutTray(visible) {
+    var sr = stage.getBoundingClientRect();
+    var n = visible || DEFS.filter(function (d) { return !d.show || d.show(); }).length;
+    var vertical = trayPos.dock === 'left' || trayPos.dock === 'right';
+    var step = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tray-btn-size')) || 54) + 6;
+    tray.setAttribute('data-dock', trayPos.dock);
+    if (vertical) blocksBox.style.setProperty('--rows', Math.max(3, Math.min(n, Math.floor((sr.height - VIEWS_ROOM - 60) / step))));
+    else blocksBox.style.setProperty('--cols', Math.max(3, Math.min(n, Math.floor((sr.width - 80) / step))));
+    blocksBox.style.display = trayPos.collapsed ? 'none' : 'grid';
+    placeTray();
+  }
+  function trayRect(dock, along) {
+    var sr = stage.getBoundingClientRect(), w = tray.offsetWidth, h = tray.offsetHeight, x, y;
+    if (dock === 'left' || dock === 'right') {
+      x = dock === 'left' ? EDGE : sr.width - w - EDGE;
+      y = EDGE + along * Math.max(0, sr.height - h - 2 * EDGE - (dock ? 0 : 0));
+      y = clamp(y, EDGE, Math.max(EDGE, sr.height - h - EDGE - VIEWS_ROOM * 0));
+    } else {
+      y = dock === 'top' ? EDGE : sr.height - h - EDGE - VIEWS_ROOM;
+      x = clamp(EDGE + along * Math.max(0, sr.width - w - 2 * EDGE), EDGE, Math.max(EDGE, sr.width - w - EDGE));
+    }
+    return { x: x, y: Math.max(EDGE, y), w: w, h: h };
+  }
+  function placeTray() {
+    var r = trayRect(trayPos.dock, clamp(trayPos.along, 0, 1));
+    tray.style.left = r.x + 'px';
+    tray.style.top = r.y + 'px';
+  }
+  function nearestDock(cx, cy) {
+    var sr = stage.getBoundingClientRect();
+    var d = { left: cx, right: sr.width - cx, top: cy, bottom: sr.height - cy }, best = 'left';
+    for (var k in d) if (d[k] < d[best]) best = k;
+    return best;
+  }
+  (function () {
+    var d = null;
+    grip.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      closePop();
+      try { grip.setPointerCapture(e.pointerId); } catch (x) {}
+      var r = tray.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, px: r.left - sr.left, py: r.top - sr.top, moved: false, t: Date.now() };
+    });
+    grip.addEventListener('pointermove', function (e) {
+      if (!d || e.pointerId !== d.id) return;
+      e.stopPropagation();
+      if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6) d.moved = true;
+      if (!d.moved) return;
+      var sr = stage.getBoundingClientRect();
+      var x = clamp(d.px + e.clientX - d.x, 0, sr.width - tray.offsetWidth), y = clamp(d.py + e.clientY - d.y, 0, sr.height - tray.offsetHeight);
+      tray.style.left = x + 'px'; tray.style.top = y + 'px';
+      var dock = nearestDock(x + tray.offsetWidth / 2, y + tray.offsetHeight / 2);   // show where it will snap
+      var vert = dock === 'left' || dock === 'right';
+      var w = vert ? 70 : Math.min(tray.offsetWidth, sr.width - 16), h = vert ? Math.min(tray.offsetHeight, sr.height - 16) : 70;
+      snapEl.style.display = 'block';
+      snapEl.style.width = w + 'px'; snapEl.style.height = h + 'px';
+      snapEl.style.left = (dock === 'left' ? EDGE : dock === 'right' ? sr.width - w - EDGE : clamp(x, EDGE, sr.width - w - EDGE)) + 'px';
+      snapEl.style.top = (dock === 'top' ? EDGE : dock === 'bottom' ? sr.height - h - EDGE - VIEWS_ROOM : clamp(y, EDGE, sr.height - h - EDGE)) + 'px';
+    });
+    function end(e) {
+      if (!d || e.pointerId !== d.id) return;
+      e.stopPropagation();
+      snapEl.style.display = 'none';
+      if (!d.moved) { if (Date.now() - d.t < 400) { trayPos.collapsed = !trayPos.collapsed; layoutTray(); } }
+      else {
+        var sr = stage.getBoundingClientRect(), r = tray.getBoundingClientRect();
+        var x = r.left - sr.left, y = r.top - sr.top;
+        trayPos.dock = nearestDock(x + r.width / 2, y + r.height / 2);
+        layoutTray();   // re-measure for the new direction, then keep the same place along the edge
+        var nr = tray.getBoundingClientRect();
+        if (trayPos.dock === 'left' || trayPos.dock === 'right') trayPos.along = clamp((y - EDGE) / Math.max(1, sr.height - nr.height - 2 * EDGE), 0, 1);
+        else trayPos.along = clamp((x - EDGE) / Math.max(1, sr.width - nr.width - 2 * EDGE), 0, 1);
+        placeTray();
+      }
+      d = null;
+      saveTray();
+    }
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  })();
+
+  // ---------------------------------------------------------------- the sidebar: the same settings as the blocks, as buttons and sliders
+  var mats = [], matFilter = '', slotSig = '', sideBuilt = false, sliderBusy = false;
+  var SIDE_RANGES = ['radius', 'hardness', 'strength', 'paint', 'rot'];
+  var SIDE_VIEW = ['relief', 'cut'];
+  var RLABEL = { radius: 'Size', hardness: 'Hard edge', strength: 'Strength', paint: 'Paint speed', rot: 'Rotation', relief: 'Hill height', cut: 'Hide above' };
+
+  function rangeRow(key) {
+    var row = document.createElement('div'); row.className = 'row'; row.setAttribute('data-key', key);
+    row.innerHTML = '<label>' + RLABEL[key] + '</label><input type="range" min="0" max="1000"><b></b>';
+    var s = row.children[1], b = row.children[2], r = RANGES[key];
+    s.addEventListener('pointerdown', function () { sliderBusy = true; });
+    s.addEventListener('input', function () { var v = fromNorm(r, s.value / 1000); b.textContent = fmtRange(key, v); setThrottled(key, v); });
+    s.addEventListener('change', function () { set(key, fromNorm(r, s.value / 1000)); sliderBusy = false; });
+    s.addEventListener('pointerup', function () { sliderBusy = false; });
+    return row;
+  }
+  function choiceButtons(box, names, getter, putter) {
+    names.forEach(function (n, i) {
+      var b = document.createElement('button'); b.textContent = n;
+      b.addEventListener('click', function () { if (S && !S.comparing) putter(i); });
+      box.appendChild(b);
+    });
+    box._get = getter;
+  }
+  function buildSide() {
+    choiceButtons(el('sMode'), GROUND_MODES, function () { return S.mode; }, function (i) { set('mode', i); });
+    choiceButtons(el('sShape'), SHAPES, function () { return S.shape; }, function (i) { set('shape', i); });
+    SIDE_RANGES.forEach(function (k) { el('sRanges').appendChild(rangeRow(k)); });
+    SIDE_VIEW.forEach(function (k) { el('sView').appendChild(rangeRow(k)); });
+    el('sInvert').addEventListener('click', function () { invert = !invert; renderSide(); renderBlocks(); });
+    el('sQuality').addEventListener('click', function () { if (S) set('quality', S.quality ? 0 : 1); });
+    el('addslot').addEventListener('click', function () { showToast('Adding a layer slot is not built yet: this changes the paint arrays'); });
+    el('matFind').addEventListener('input', function () { matFilter = this.value.toLowerCase(); slotSig = ''; renderSide(); });
+    api('/t/paint/mats').then(function (r) { return r.json(); }).then(function (m) { mats = m; slotSig = ''; renderSide(); }).catch(function () {});
+    sideBuilt = true;
+  }
+  function renderSide() {
+    if (!S || !sideBuilt) return;
+    ['sMode', 'sShape'].forEach(function (id) {
+      var box = el(id), cur = box._get();
+      for (var i = 0; i < box.children.length; i++) {
+        box.children[i].className = i === cur ? 'on' : '';
+        box.children[i].disabled = !!S.comparing;
+      }
+    });
+    el('sInvert').className = invert ? 'on' : '';
+    el('sQuality').textContent = 'Quality: ' + QUALITY[S.quality];
+    SIDE_RANGES.concat(SIDE_VIEW).forEach(function (k) {
+      var row = document.querySelector('#side [data-key="' + k + '"]');
+      var vis = k === 'rot' ? S.shape !== 0 : k === 'strength' ? S.mode !== 4 : k === 'paint' ? S.mode === 4 : true;
+      row.style.display = vis ? '' : 'none';
+      if (!vis || sliderBusy) return;
+      var s = row.children[1];
+      s.value = Math.round(clamp(toNorm(RANGES[k], S[k]), 0, 1) * 1000);
+      row.children[2].textContent = fmtRange(k, S[k]);
+      s.disabled = !!(S.comparing && SIDE_RANGES.indexOf(k) >= 0);
+    });
+
+    var sig = S.layers.map(function (l) { return l.n + l.c + (l.m || ''); }).join('|') + '#' + layerIndex() + '#' + mats.length + '#' + matFilter;
+    if (sig === slotSig) return;
+    slotSig = sig;
+    var box = el('slots'); box.innerHTML = '';
+    S.layers.forEach(function (l, i) {
+      var row = document.createElement('div'); row.className = 'slot' + (i === layerIndex() ? ' on' : '');
+      var sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = l.c;
+      var sel = document.createElement('select');
+      var list = mats.filter(function (m) { return m === l.m || !matFilter || m.toLowerCase().indexOf(matFilter) >= 0; });
+      if (l.m && list.indexOf(l.m) < 0) list.unshift(l.m);
+      if (!l.m) { var none = document.createElement('option'); none.textContent = '(no material)'; none.value = ''; sel.appendChild(none); }
+      list.forEach(function (m) { var o = document.createElement('option'); o.value = m; o.textContent = m; if (m === l.m) o.selected = true; sel.appendChild(o); });
+      sel.addEventListener('change', function () { if (sel.value) set('slotmat', i + '|' + sel.value); });
+      sel.addEventListener('click', function (e) { e.stopPropagation(); });
+      var name = document.createElement('span'); name.textContent = l.n; name.style.cssText = 'width:84px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      row.appendChild(sw); row.appendChild(name); row.appendChild(sel);
+      row.addEventListener('click', function () { set('layer', i); set('mode', 4); });
+      box.appendChild(row);
+    });
+  }
+
+  // ---------------------------------------------------------------- the six views
+  (function () {
+    var box = el('views');
+    VIEWS.forEach(function (v, i) {
+      var b = document.createElement('button');
+      b.textContent = v[0];
+      b.addEventListener('click', function () { mark('yaw', v[1]); mark('pitch', v[2]); api('/set', { k: 'view', v: v[1] + ',' + v[2] }); syncViews(); });
+      box.appendChild(b);
+    });
+  })();
+  function syncViews() {
+    if (!S) return;
+    var btns = el('views').children;
+    for (var i = 0; i < VIEWS.length; i++) {
+      var yawOk = Math.min(Math.abs(S.yaw - VIEWS[i][1]) % 360, 360 - Math.abs(S.yaw - VIEWS[i][1]) % 360) < 2 || VIEWS[i][2] === 90 || VIEWS[i][2] === -90;
+      btns[i].className = yawOk && Math.abs(S.pitch - VIEWS[i][2]) < 1.5 ? 'on' : '';
+    }
+  }
+
+  // ---------------------------------------------------------------- the bar
+  function syncBar() {
+    el('undo').disabled = !S.undo;
+    el('redo').disabled = !S.redo;
+    el('loadstart').disabled = !S.hasstart;
+    el('saveasset').style.display = S.editor ? '' : 'none';
+    el('live').className = S.live ? 'on' : '';
+    el('live').textContent = S.live ? 'Live: on' : 'Live: off';
+    el('lift').className = S.lift ? 'on' : '';
+    el('dispMap').className = S.disp ? '' : 'on';
+    el('dispBoard').className = S.disp ? 'on' : '';
+  }
+  el('undo').addEventListener('click', function () { act('undo'); });
+  el('redo').addEventListener('click', function () { act('redo'); });
+  el('save').addEventListener('click', function () { act('save'); });
+  el('load').addEventListener('click', function () { act('load'); });
+  el('loadstart').addEventListener('click', function () { act('loadstart'); });
+  el('saveasset').addEventListener('click', function () { act('saveasset'); });
+  el('refresh').addEventListener('click', function () { act('refresh'); });
+  el('live').addEventListener('click', function () { if (S) { S.live = !S.live; set('live', S.live ? 1 : 0); } });
+  el('lift').addEventListener('click', function () { if (S) { S.lift = !S.lift; set('lift', S.lift ? 1 : 0); } });
+  el('dispMap').addEventListener('click', function () { set('disp', 0); });
+  el('dispBoard').addEventListener('click', function () { set('disp', 1); });
+  el('fit').addEventListener('click', function () { fit(); draw(); });
+  el('finger').addEventListener('click', function () { fingerPaints = !fingerPaints; this.className = fingerPaints ? 'on' : ''; this.textContent = fingerPaints ? 'Finger: paint' : 'Finger: pan'; });
+
+  document.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    var k = e.key.toLowerCase();
+    if (k === 'z') { e.preventDefault(); act(e.shiftKey ? 'redo' : 'undo'); }
+    else if (k === 'y') { e.preventDefault(); act('redo'); }
+  });
+
+  // ---------------------------------------------------------------- polling
+  function poll() {
+    api('/state').then(function (r) { return r.json(); }).then(function (s) {
+      S = s;
+      applyLocal();
+      statusEl.textContent = 'connected';
+      if (s.rev !== imgRev) loadImage(s.rev, !!s.rflip);
+      if (s.tid !== lastToast) { if (lastToast !== -1 && s.toast) showToast(s.toast); lastToast = s.tid; }
+      syncBar();
+      syncViews();
+      renderBlocks();
+      renderSide();
+      draw();
+    }).catch(function () { statusEl.textContent = 'cannot reach the game'; });
+  }
+  function loadImage(rev, flip) {
+    imgRev = rev;
+    var im = new Image();
+    im.onload = function () {
+      var first = !img;
+      img = im;
+      shownRev = rev;
+      imgFlip = flip;
+      if (first) fit();
+      draw();
+    };
+    im.onerror = function () { imgRev = -2; };
+    im.src = S && S.disp ? url('/t/paint/board.jpg', { rev: rev }) : url('/map.jpg', { rev: rev });
+  }
+  function pollTiles() {
+    api('/tiles').then(function (r) { return r.json(); }).then(function (t) { tiles = t; draw(); }).catch(function () {});
+  }
+  setInterval(poll, 250);
+  setInterval(pollTiles, 3000);
+  poll(); pollTiles();
+
+  var toastTimer = 0;
+  function showToast(text) {
+    var t = el('toast');
+    t.textContent = text; t.style.opacity = 1;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.style.opacity = 0; }, 1600);
+  }
+
+  // ---------------------------------------------------------------- view
+  function resize() {
+    var r = stage.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    cv.width = Math.round(r.width * d);
+    cv.height = Math.round(r.height * d);
+    if (img && !view.fitted) fit();
+    layoutTray();
+    draw();
+  }
+  function fit() {
+    if (!img) return;
+    var r = stage.getBoundingClientRect();
+    view.s = Math.min(r.width / img.width, r.height / img.height) * 0.96;
+    view.ox = (r.width - img.width * view.s) / 2;
+    view.oy = (r.height - img.height * view.s) / 2;
+    view.fitted = true;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+
+  function zoomAt(cx, cy, factor) {
+    var ns = Math.max(0.05, Math.min(40, view.s * factor));
+    var f = ns / view.s;
+    view.ox = cx - (cx - view.ox) * f;
+    view.oy = cy - (cy - view.oy) * f;
+    view.s = ns;
+    view.fitted = false;
+  }
+
+  // v runs from the top of the picture the game drew. From underneath that picture is upside down, so it is shown flipped.
+  function vToScreen(v) { return view.oy + (imgFlip ? 1 - v : v) * img.height * view.s; }
+
+  function draw() {
+    var d = window.devicePixelRatio || 1;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    var w = cv.width / d, h = cv.height / d;
+    ctx.fillStyle = '#14161a';
+    ctx.fillRect(0, 0, w, h);
+    if (!img) return;
+
+    ctx.imageSmoothingEnabled = view.s < 3;
+    ctx.save();
+    if (imgFlip) { ctx.translate(0, 2 * view.oy + img.height * view.s); ctx.scale(1, -1); }
+    ctx.drawImage(img, view.ox, view.oy, img.width * view.s, img.height * view.s);
+    ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 1;
+    ctx.strokeRect(view.ox, view.oy, img.width * view.s, img.height * view.s);
+    ctx.restore();
+
+    // tiles
+    var tr = Math.max(2, Math.min(5, view.s * 2.5));
+    for (var i = 0; i < tiles.length; i++) {
+      var x = view.ox + tiles[i][0] * img.width * view.s;
+      var y = vToScreen(tiles[i][1]);
+      ctx.fillStyle = tiles[i][2] ? '#ffffffcc' : '#ffffff33';
+      ctx.beginPath(); ctx.arc(x, y, tr, 0, 6.2832); ctx.fill();
+    }
+
+    // brush outline: the brush footprint drawn on the ground plane around the pen, squashed by the tilt and turned by the view
+    if (hover && S) {
+      var yaw = S.yaw * Math.PI / 180, pitch = S.pitch * Math.PI / 180;
+      var cy = Math.cos(yaw), sy = Math.sin(yaw), sp = Math.sin(pitch);
+      var pxPerWorld = S.scale * view.s;
+      var R = S.radius;
+      var pts = [];
+      var rot = (S.rot || 0) * Math.PI / 180;
+      if (S.shape === 0) { for (var k = 0; k < 40; k++) { var t = k / 40 * 6.2832; pts.push([Math.cos(t) * R, Math.sin(t) * R]); } }
+      else if (S.shape === 1) { var st = (S.pointy ? Math.PI / 2 : 0) + rot; for (var k2 = 0; k2 < 6; k2++) { var a2 = st + k2 * Math.PI / 3; pts.push([Math.cos(a2) * R, Math.sin(a2) * R]); } }
+      else { for (var k3 = 0; k3 < 4; k3++) { var a3 = Math.PI / 4 + rot + k3 * Math.PI / 2; pts.push([Math.cos(a3) * R * 1.4142, Math.sin(a3) * R * 1.4142]); } }
+      ctx.strokeStyle = strokeDown ? '#ffd24a' : '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (var m = 0; m < pts.length; m++) {
+        var ox = pts[m][0], oz = pts[m][1];
+        var a = ox * cy + oz * sy, b = -ox * sy + oz * cy;
+        var sx = hover.x + a * pxPerWorld, sy2 = hover.y - b * sp * pxPerWorld;
+        if (m === 0) ctx.moveTo(sx, sy2); else ctx.lineTo(sx, sy2);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+  }
+
+  // ---------------------------------------------------------------- pointers (the same scheme as the Models tab)
+  // Pen or mouse: the tool. Fingers: one pans, two pinch to zoom and pan (the "Finger" button lets one finger paint).
+  // A quick two-finger tap is Undo, a quick three-finger tap is Redo.
+  var pointers = {};           // id -> {x, y, sx, sy, type}
+  var strokeId = null, strokeDown = false, strokeType = '';
+  var lastSent = 0, lastUV = null, lastScale = 1, hb = null;
+  var gesture = null, tap = null;
+
+  function local(e) {
+    var r = stage.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function toUV(p) {
+    var v = (p.y - view.oy) / (img.height * view.s);
+    return { u: (p.x - view.ox) / (img.width * view.s), v: imgFlip ? 1 - v : v };
+  }
+  function count() { return Object.keys(pointers).length; }
+  function touchCount() { var n = 0; for (var k in pointers) if (pointers[k].type === 'touch') n++; return n; }
+  function pressureScale(e) {
+    if (e.pointerType === 'pen') return Math.max(0.1, Math.min(2, (e.pressure || 0.5) * 2));
+    return 1;
+  }
+  function send(d, uv, sc) {
+    seq++;
+    api('/p', { d: d, u: uv.u.toFixed(5), v: uv.v.toFixed(5), s: sc.toFixed(3), i: invert ? 1 : 0, n: seq });
+  }
+  function canPaint(e) {
+    if (e.pointerType === 'pen' || e.pointerType === 'mouse') return true;
+    return fingerPaints;
+  }
+  function beginStroke(e, p) {
+    var uv = toUV(p);
+    strokeId = e.pointerId; strokeDown = true; strokeType = e.pointerType;
+    lastUV = uv; lastScale = pressureScale(e); lastSent = Date.now();
+    send(0, uv, lastScale);
+    hb = setInterval(function () { if (strokeDown && lastUV) send(1, lastUV, lastScale); }, 250);
+  }
+  function endStroke() {
+    if (!strokeDown) return;
+    strokeDown = false; strokeId = null;
+    clearInterval(hb);
+    if (lastUV) send(2, lastUV, lastScale);
+  }
+  function cancelStroke() {   // a second finger landed: it was a gesture, so the game throws the stroke away
+    if (!strokeDown) return;
+    strokeDown = false; strokeId = null;
+    clearInterval(hb);
+    if (lastUV) send(3, lastUV, lastScale);
+  }
+  function startGesture() {
+    var ids = Object.keys(pointers);
+    var a = pointers[ids[0]], b = pointers[ids[1]];
+    gesture = { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+
+  cv.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+    if (strokeDown && strokeType !== 'touch' && e.pointerType === 'touch') return;   // a palm while the pencil or mouse is down
+    var p = local(e);
+    pointers[e.pointerId] = { x: p.x, y: p.y, sx: p.x, sy: p.y, type: e.pointerType };
+    hover = p;
+
+    if (e.pointerType === 'touch') {
+      var n = touchCount();
+      if (n === 1) tap = { t: Date.now(), max: 1, moved: false };
+      else if (tap) tap.max = Math.max(tap.max, n);
+    }
+
+    if (count() >= 2) {
+      cancelStroke();
+      startGesture();
+    } else if (img && canPaint(e) && S && shownRev === S.rev) {
+      beginStroke(e, p);
+    }
+    draw();
+  });
+
+  cv.addEventListener('pointermove', function (e) {
+    var p = local(e);
+    if (e.pointerType !== 'touch') hover = p; else if (e.pointerId === strokeId) hover = p;
+    var rec = pointers[e.pointerId];
+
+    if (rec) {
+      var dx = p.x - rec.x, dy = p.y - rec.y;
+      rec.x = p.x; rec.y = p.y;
+      if (tap && rec.type === 'touch' && Math.hypot(p.x - rec.sx, p.y - rec.sy) > 14) tap.moved = true;
+
+      if (count() >= 2) {
+        var ids = Object.keys(pointers), a = pointers[ids[0]], b = pointers[ids[1]];
+        var cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (gesture && gesture.dist > 0) {
+          view.ox += cx - gesture.cx; view.oy += cy - gesture.cy; view.fitted = false;
+          zoomAt(cx, cy, dist / gesture.dist);
+        }
+        gesture = { cx: cx, cy: cy, dist: dist };
+      } else if (e.pointerId === strokeId && img) {
+        var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+        var last = evs.length ? evs[evs.length - 1] : e;
+        var lp = local(last);
+        lastUV = toUV(lp); lastScale = pressureScale(e);
+        if (Date.now() - lastSent >= 25) { lastSent = Date.now(); send(1, lastUV, lastScale); }
+      } else if (e.pointerType === 'touch' && !fingerPaints) {
+        view.ox += dx; view.oy += dy; view.fitted = false;
+      }
+    }
+    draw();
+  });
+
+  function up(e) {
+    if (e.pointerId === strokeId) endStroke();
+    delete pointers[e.pointerId];
+    if (count() < 2) gesture = null;
+    if (e.pointerType === 'touch') {
+      hover = null;
+      if (tap && touchCount() === 0) {
+        if (!tap.moved && Date.now() - tap.t < 350 && tap.max >= 2) act(tap.max === 2 ? 'undo' : 'redo');
+        tap = null;
+      }
+    }
+    draw();
+  }
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerleave', function (e) { if (e.pointerType !== 'touch' && !strokeDown) { hover = null; draw(); } });
+  cv.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var p = local(e);
+    zoomAt(p.x, p.y, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    draw();
+  }, { passive: false });
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) { e.preventDefault(); });
+  });
+  document.addEventListener('touchmove', function (e) { if (e.target === cv || e.target === stage) e.preventDefault(); }, { passive: false });
+
+  buildBlocks();
+  buildSide();
+  resize();
+})();
+</script>
+
+<!-- Floating Style Editor -->
+<style>
+  #themeEditor, #themeEditor * { -webkit-user-select: text; user-select: text; }
+  #themeEditor button, #themeEditor input[type=color], #themeEditor input[type=range] { -webkit-user-select: none; user-select: none; }
+  #themeEditor input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var(--border); background: none; }
+  #themeEditor input[type=range] { width: 130px; flex: none; }
+</style>
+<button id="themeToggle" style="position:fixed; right:12px; top:54px; z-index:9999; background:#3563d6; color:#fff; border-radius:20px; padding:6px 12px; font-size:12px; min-height:32px;">Style Editor</button>
+
+<div id="themeEditor" style="display:none; position:fixed; right:12px; top:96px; width:290px; max-height:calc(100% - 110px); overflow-y:auto; background:#151821f2; border:1px solid #4b78ea; border-radius:14px; padding:12px; z-index:9999; color:#e8eaf0; font-size:13px; box-shadow:0 10px 30px #0009;">
+  <div style="font-weight:700; margin-bottom:8px;">Live Layout &amp; Color Editor</div>
+
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Accent Color <input type="color" data-var="--accent" value="#3563d6"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Accent Border <input type="color" data-var="--accent-border" value="#4b78ea"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Page Background <input type="color" data-var="--bg-main" value="#15171c"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Panel Background <input type="color" data-var="--bg-panel" value="#1b1f28"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Button Background <input type="color" data-var="--bg-btn" value="#2b3140"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Text Color <input type="color" data-var="--text-main" value="#e8eaf0"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Sidebar Width <input type="range" data-var="--panel-width" data-unit="px" min="240" max="600" value="340"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Tray Icon Size <input type="range" data-var="--tray-btn-size" data-unit="px" min="40" max="80" value="54"></label>
+  <label style="display:flex; justify-content:space-between; align-items:center; margin:6px 0;">Panel Corners <input type="range" data-var="--radius" data-unit="px" min="0" max="28" value="12"></label>
+
+  <div style="margin-top:8px;">Raw CSS Overrides:</div>
+  <textarea id="rawCssInput" rows="5" placeholder="/* e.g. #tray { border-radius: 24px; } */" style="width:100%; background:#0f1117; color:#9fe6a0; border:1px solid #3d4559; border-radius:8px; padding:6px; font-family:monospace; font-size:11px; margin-top:4px;"></textarea>
+
+  <div style="display:flex; gap:6px; margin-top:8px;">
+    <button id="copyCssBtn" style="flex:1; min-height:32px; font-size:12px;">Copy CSS</button>
+    <button id="resetCssBtn" style="min-height:32px; font-size:12px;">Reset</button>
+  </div>
+  <textarea id="cssOut" readonly rows="6" style="display:none; width:100%; margin-top:6px; background:#0f1117; color:#e8eaf0; border:1px solid #3d4559; border-radius:8px; padding:6px; font-family:monospace; font-size:11px;"></textarea>
+</div>
+
+<style id="liveCustomStyle"></style>
+
+<script>
+(function () {
+  var editor = document.getElementById('themeEditor');
+  var toggle = document.getElementById('themeToggle');
+  var rawInput = document.getElementById('rawCssInput');
+  var liveTag = document.getElementById('liveCustomStyle');
+  var cssOut = document.getElementById('cssOut');
+  var copyBtn = document.getElementById('copyCssBtn');
+  var STORAGE_KEY = 'fw-custom-theme-' + document.title;
+  var inputs = editor.querySelectorAll('[data-var]');
+
+  toggle.onclick = function () { editor.style.display = editor.style.display === 'none' ? 'block' : 'none'; };
+  editor.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+
+  function saveAndApply() {
+    var vars = {};
+    inputs.forEach(function (inp) {
+      document.documentElement.style.setProperty(inp.dataset.var, inp.value + (inp.dataset.unit || ''));
+      vars[inp.dataset.var] = inp.value;
+    });
+    liveTag.textContent = rawInput.value;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars: vars, raw: rawInput.value })); } catch (e) {}
+    window.dispatchEvent(new Event('resize'));   // lets the tray and canvas re-measure
+  }
+  inputs.forEach(function (inp) { inp.addEventListener('input', saveAndApply); });
+  rawInput.addEventListener('input', saveAndApply);
+
+  function buildCss() {
+    var out = ':root {\n';
+    inputs.forEach(function (inp) { out += '  ' + inp.dataset.var + ': ' + inp.value + (inp.dataset.unit || '') + ';\n'; });
+    return out + '}\n' + rawInput.value;
+  }
+  copyBtn.onclick = function () {
+    var text = buildCss(), ok = false;
+    // the game serves plain http, where navigator.clipboard does not exist on Safari: fall back to selecting the text
+    try { if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text); ok = true; } } catch (e) {}
+    if (!ok) {
+      cssOut.style.display = 'block'; cssOut.value = text; cssOut.focus(); cssOut.select();
+      try { cssOut.setSelectionRange(0, text.length); ok = document.execCommand('copy'); } catch (e) {}
+    }
+    copyBtn.textContent = ok ? 'Copied!' : 'Select and copy below';
+    setTimeout(function () { copyBtn.textContent = 'Copy CSS'; }, 1800);
+  };
+
+  document.getElementById('resetCssBtn').onclick = function () {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    location.reload();
+  };
+
+  try {
+    var saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (saved) {
+      inputs.forEach(function (inp) { if (saved.vars && saved.vars[inp.dataset.var]) inp.value = saved.vars[inp.dataset.var]; });
+      rawInput.value = saved.raw || '';
+      saveAndApply();
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

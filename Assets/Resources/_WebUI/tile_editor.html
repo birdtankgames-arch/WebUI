@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Tiles</title>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  #bar { flex: none; padding: 8px 12px; border-bottom: 1px solid #2c3040; background: #1a1d26; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #banner { display: none; margin: 8px 12px 0 12px; padding: 8px 12px; border-radius: 9px; background: #3a2f12; border: 1px solid #ffb454; color: #ffd48a; }
+  #notice { display: none; margin: 8px 12px 0 12px; padding: 8px 12px; border-radius: 9px; background: #3a1d1d; border: 1px solid #ff6b6b; color: #ffb4b4; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #side { width: 232px; flex: none; overflow-y: auto; border-right: 1px solid #2c3040; padding: 8px; }
+  #work { flex: 1; overflow-y: auto; padding: 8px 18px 90px 18px; min-width: 0; }
+  .tileBtn { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; margin: 2px 0; padding: 6px 8px; background: transparent; border: 1px solid transparent; border-radius: 8px; }
+  .tileBtn.on { background: #262a38; border-color: #4a6cf7; }
+  .tileBtn img, .tileBtn .ph { width: 38px; height: 38px; flex: none; object-fit: contain; background: #14161c; border-radius: 6px; }
+  .tileBtn .sym { margin-left: auto; color: #7c8296; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #nav { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 0; background: #14161c; }
+  #nav a { padding: 5px 10px; border-radius: 8px; background: #262a38; color: #c9cddb; cursor: pointer; font-size: 13px; }
+  h2 { margin: 6px 0 4px 0; }
+  h4 { margin: 22px 0 6px 0; padding-bottom: 4px; border-bottom: 1px solid #2c3040; color: #9db4ff; font-size: 14px; text-transform: uppercase; letter-spacing: .05em; }
+  .card h4:first-child { margin-top: 0; }
+  .card { margin: 22px 0 0 0; }
+  .f { display: grid; grid-template-columns: 200px 1fr; gap: 2px 12px; align-items: start; padding: 5px 0; border-bottom: 1px solid #1f2331; }
+  .f.wide { grid-template-columns: 1fr; }
+  .f > label { color: #c9cddb; padding-top: 7px; }
+  .f.wide > label { padding-top: 2px; font-weight: 600; }
+  .help { grid-column: 2; color: #7c8296; font-size: 12px; display: none; }
+  .f.wide .help { grid-column: 1; }
+  body.showhelp .help { display: block; }
+  .f input[type=text], .f input[type=number], .f select, .f textarea { width: 100%; box-sizing: border-box; }
+  .f input[type=checkbox] { width: 22px; height: 22px; margin-top: 6px; }
+  .f input[type=color] { width: 60px; height: 34px; padding: 2px; }
+  .vec { display: flex; gap: 6px; }
+  .vec input { flex: 1; min-width: 0; }
+  .obj .obj { margin-left: 4px; }
+  .nested { border-left: 3px solid #2c3040; padding-left: 12px; }
+  .item { border: 1px solid #2c3040; border-radius: 10px; margin: 6px 0; background: #181b24; }
+  .itemhead { display: flex; gap: 6px; align-items: center; padding: 4px 6px; background: #1d2029; border-radius: 10px; }
+  .itemhead .t { flex: 1; text-align: left; background: transparent; border: 0; padding: 7px; }
+  .itemhead .sm { padding: 5px 10px; }
+  .itembody { display: none; padding: 4px 12px 10px 12px; }
+  .itembody.open { display: block; }
+  .thumbs { display: flex; gap: 16px; flex-wrap: wrap; margin: 6px 0 10px 0; }
+  .thumbs img, .thumbs .ph { width: 180px; height: 180px; object-fit: contain; background: #14161c; border: 1px solid #2c3040; border-radius: 10px; display: block; }
+  .thumbs .ph { display: flex; align-items: center; justify-content: center; color: #7c8296; }
+  .sub { border: 1px solid #2c3040; border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
+  .warn { color: #ffb454; } .good { color: #7fe3a1; } .bad { color: #ff8b8b; }
+  #actions { position: fixed; left: 232px; right: 0; bottom: 0; padding: 10px 18px; background: #1a1d26; border-top: 1px solid #2c3040; display: none; gap: 8px; align-items: center; flex-wrap: wrap; z-index: 6; }
+  #result { padding: 8px 0; }
+  #result div { padding: 2px 0; }
+  details > summary { cursor: pointer; padding: 6px 0; color: #c9cddb; }
+  .range { display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>Tiles</strong>
+  <span id="dirty" class="warn" style="display:none">unsaved changes</span>
+  <span class="grow"></span>
+  <label class="row" style="gap:4px"><input type="checkbox" id="helpbox"> Show help</label>
+  <button id="newbtn">New tile</button>
+  <button id="importbtn">Import from project</button>
+</div>
+<div id="banner"></div>
+<div id="notice"></div>
+
+<div id="main">
+  <div id="side"></div>
+  <div id="work"><p class="muted" style="padding:16px">Pick a tile on the left, or press <b>Import from project</b> to bring in your existing tiles.</p></div>
+</div>
+<div id="actions"></div>
+
+<script>
+(function () {
+  var S = { schemas: {}, assets: {}, list: [], rec: null, spells: {}, spellDirty: {}, dirty: false, info: {}, yaw: 30, pitch: 50 };
+  var P = { schema: {}, defaults: {}, assets: {} };
+  var TYPES = ['TileDefinition', 'SpellDefinition', 'MetaTile', 'TileFloat', 'TileEmissionLight', 'Tile'];
+  var COMPONENTS = [['MetaTile', 'Tile type link'], ['TileFloat', 'Floating and bounce'], ['TileEmissionLight', 'Emission light'], ['Tile', 'Tile (random texture, deck dealing)']];
+
+  // Which groups of fields matter for which choice (the headers come from the C# classes). A header that matches nothing is always shown.
+  var SW = {
+    EffectRule: { field: 'Action', map: function (h) {
+      if (/^Damage/i.test(h)) return ['Damage'];
+      if (/^Move/i.test(h)) return ['Move'];
+      if (/^Teleport/i.test(h)) return ['Teleport'];
+      if (/^Explode/i.test(h)) return ['Explode'];
+      if (/^Dice/i.test(h)) return ['GrantDie', 'RemoveDie'];
+      if (/^Flip/i.test(h)) return ['FlipLine'];
+      return null;
+    } },
+    SpellDefinition: { field: 'Kind', map: function (h) {
+      if (/^Place/i.test(h)) return ['PlaceOverlay'];
+      if (/^Damage/i.test(h)) return ['DamageWizard'];
+      if (/^Gain/i.test(h)) return ['GainTicks'];
+      return null;
+    } }
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function fail(e) { FW.ui.toast(String(e && e.message ? e.message : e), true); }
+  function toast(t) { FW.ui.toast(t, false); }
+
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    if (props) {
+      for (var k in props) {
+        if (!Object.prototype.hasOwnProperty.call(props, k)) continue;
+        if (k === 'text') e.textContent = props[k];
+        else if (k.indexOf('on') === 0) e[k] = props[k];
+        else e.setAttribute(k, props[k]);
+      }
+    }
+    if (kids) {
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i]) e.appendChild(typeof kids[i] === 'string' ? document.createTextNode(kids[i]) : kids[i]);
+      }
+    }
+    return e;
+  }
+
+  // ---------------------------------------------------------------- loading things
+
+  function cached(store, key, make) { if (!store[key]) store[key] = make(); return store[key]; }
+  function getSchema(t) { return cached(P.schema, t, function () { return FW.json('schema', { type: t }).then(function (s) { S.schemas[t] = s; return s; }); }); }
+  function getDefaults(t) { return cached(P.defaults, t, function () { return FW.json('defaults', { type: t }); }); }
+  function getAssets(c) { return cached(P.assets, c, function () { return FW.json('assets', { category: c }).then(function (a) { S.assets[c] = a; return a; }); }); }
+
+  function categoriesOf(schema) {
+    var out = {};
+    Object.keys(schema.types).forEach(function (n) {
+      var t = schema.types[n];
+      if (!t) return;
+      t.fields.forEach(function (f) {
+        if (f.kind === 'asset') out[f.category] = 1;
+        if (f.kind === 'list' && f.item.kind === 'asset') out[f.item.category] = 1;
+      });
+    });
+    return Object.keys(out);
+  }
+
+  function ready(type) {
+    return getSchema(type).then(function (s) { return Promise.all(categoriesOf(s).map(getAssets)); });
+  }
+
+  function readyAll() {
+    return Promise.all(TYPES.map(ready).concat([getAssets('Tile'), getAssets('GameObject')]));
+  }
+
+  // ---------------------------------------------------------------- generic form
+
+  function zeros(n) { var a = []; for (var i = 0; i < n; i++) a.push(0); return a; }
+
+  function primitiveDefault(item) {
+    switch (item.kind) {
+      case 'bool': return false;
+      case 'int': case 'float': return 0;
+      case 'enum': return item.options[0];
+      case 'vec2': return zeros(2);
+      case 'vec3': return zeros(3);
+      case 'color': return '#ffffffff';
+      default: return '';
+    }
+  }
+
+  function summarize(schema, typeName, item, idx) {
+    var parts = [];
+    var fields = schema.types[typeName].fields;
+    for (var i = 0; i < fields.length && parts.length < 2; i++) {
+      var f = fields[i], v = item[f.name];
+      if ((f.kind === 'enum' || f.kind === 'string' || f.kind === 'asset') && v) parts.push(v);
+    }
+    return (idx + 1) + '.  ' + (parts.join('  \u2192  ') || typeName);
+  }
+
+  function renderObject(schema, typeName, obj, opts) {
+    opts = opts || {};
+    var wrap = el('div', { 'class': 'obj' });
+    var sw = SW[typeName];
+    var groups = [];
+    var current = wrap;
+
+    function refresh() {
+      if (!sw) return;
+      var v = obj[sw.field];
+      groups.forEach(function (g) {
+        var allowed = sw.map(g.header);
+        var show = !allowed || allowed.indexOf(v) >= 0;
+        g.h.style.display = show ? '' : 'none';
+        g.box.style.display = show ? '' : 'none';
+      });
+    }
+
+    schema.types[typeName].fields.forEach(function (f) {
+      if (f.header) {
+        var h = el('h4', { text: f.header });
+        if (opts.nav) { h.id = 'sec-' + opts.nav.length; opts.nav.push({ id: h.id, title: f.header }); }
+        var box = el('div', { 'class': 'group' });
+        wrap.appendChild(h);
+        wrap.appendChild(box);
+        groups.push({ header: f.header, h: h, box: box });
+        current = box;
+      }
+      current.appendChild(renderField(schema, f, obj, function (changed) {
+        if (opts.onChange) opts.onChange(changed);
+        if (sw && changed.name === sw.field) refresh();
+      }));
+    });
+    refresh();
+    return wrap;
+  }
+
+  function renderField(schema, f, holder, onChange) {
+    var key = f.name;
+    var wide = f.kind === 'object' || f.kind === 'list';
+    var row = el('div', { 'class': 'f' + (wide ? ' wide' : '') });
+    if (f.label !== '') row.appendChild(el('label', { 'class': f.uc ? 'uc' : '', text: f.label, title: f.tip || '' }));
+    if (f.tip) row.appendChild(el('div', { 'class': 'help', text: f.tip }));
+
+    function set(v) { holder[key] = v; if (onChange) onChange(f); }
+    var input = null;
+
+    if (f.kind === 'bool') {
+      input = el('input', { type: 'checkbox' });
+      input.checked = !!holder[key];
+      input.onchange = function () { set(input.checked); };
+    } else if (f.kind === 'int' || f.kind === 'float') {
+      input = el('input', { type: 'number', step: f.kind === 'int' ? '1' : 'any' });
+      if (f.min !== undefined) input.min = f.min;
+      if (f.max !== undefined) input.max = f.max;
+      input.value = holder[key] === undefined ? 0 : holder[key];
+      input.oninput = function () {
+        var v = parseFloat(input.value);
+        if (isNaN(v)) v = 0;
+        set(f.kind === 'int' ? Math.round(v) : v);
+      };
+    } else if (f.kind === 'string') {
+      input = f.multiline ? el('textarea', { rows: '3' }) : el('input', { type: 'text' });
+      input.value = holder[key] || '';
+      input.oninput = function () { set(input.value); };
+    } else if (f.kind === 'enum') {
+      input = el('select');
+      f.options.forEach(function (o) { input.appendChild(el('option', { value: o, text: o })); });
+      input.value = holder[key] === undefined ? f.options[0] : holder[key];
+      input.onchange = function () { set(input.value); };
+    } else if (f.kind === 'vec2' || f.kind === 'vec3') {
+      var n = f.kind === 'vec2' ? 2 : 3;
+      var arr = holder[key];
+      if (!arr || arr.length < n) { arr = zeros(n); holder[key] = arr; }
+      input = el('div', { 'class': 'vec' });
+      for (var i = 0; i < n; i++) {
+        (function (idx) {
+          var ni = el('input', { type: 'number', step: 'any' });
+          ni.value = arr[idx];
+          ni.oninput = function () { var v = parseFloat(ni.value); arr[idx] = isNaN(v) ? 0 : v; set(arr); };
+          input.appendChild(ni);
+        })(i);
+      }
+    } else if (f.kind === 'color') {
+      var hex = holder[key] || '#ffffffff';
+      input = el('input', { type: 'color' });
+      input.value = hex.substring(0, 7);
+      input.oninput = function () { set(input.value + (hex.length > 7 ? hex.substring(7) : 'ff')); };
+    } else if (f.kind === 'asset') {
+      input = el('select');
+      var names = S.assets[f.category] || [];
+      input.appendChild(el('option', { value: '', text: '(none)' }));
+      var cur = holder[key] || '';
+      names.forEach(function (nm) { input.appendChild(el('option', { value: nm, text: nm })); });
+      if (cur && names.indexOf(cur) < 0) input.appendChild(el('option', { value: cur, text: cur + '  (not in the library)' }));
+      input.value = cur;
+      input.onchange = function () { set(input.value); };
+    } else if (f.kind === 'object') {
+      if (!holder[key]) holder[key] = {};
+      input = el('div', { 'class': 'nested' });
+      input.appendChild(renderObject(schema, f.type, holder[key], { onChange: function () { if (onChange) onChange(f); } }));
+    } else if (f.kind === 'list') {
+      input = renderList(schema, f, holder, onChange);
+    }
+
+    if (input) row.appendChild(input);
+    return row;
+  }
+
+  function renderList(schema, f, holder, onChange) {
+    var wrap = el('div', { 'class': 'list' });
+    var open = {};
+
+    function arr() { if (!holder[f.name]) holder[f.name] = []; return holder[f.name]; }
+    function changed() { if (onChange) onChange(f); }
+
+    function move(a, from, to) {
+      if (to < 0 || to >= a.length) return;
+      var item = a.splice(from, 1)[0];
+      a.splice(to, 0, item);
+      var o = open[from]; open[from] = open[to]; open[to] = o;
+      draw();
+      changed();
+    }
+
+    function remove(a, idx) {
+      a.splice(idx, 1);
+      open = {};
+      draw();
+      changed();
+    }
+
+    function objectItem(a, item, idx) {
+      var box = el('div', { 'class': 'item' });
+      var title = el('button', { 'class': 't', text: summarize(schema, f.item.type, item, idx) });
+      var body = el('div', { 'class': 'itembody' + (open[idx] ? ' open' : '') });
+      title.onclick = function () { open[idx] = !open[idx]; body.className = 'itembody' + (open[idx] ? ' open' : ''); };
+      var head = el('div', { 'class': 'itemhead' }, [
+        title,
+        el('button', { 'class': 'sm', text: '\u2191', onclick: function () { move(a, idx, idx - 1); } }),
+        el('button', { 'class': 'sm', text: '\u2193', onclick: function () { move(a, idx, idx + 1); } }),
+        el('button', { 'class': 'sm', text: '\u2715', onclick: function () { remove(a, idx); } })
+      ]);
+      body.appendChild(renderObject(schema, f.item.type, item, { onChange: function () {
+        title.textContent = summarize(schema, f.item.type, item, idx);
+        changed();
+      } }));
+      box.appendChild(head);
+      box.appendChild(body);
+      return box;
+    }
+
+    function simpleItem(a, idx) {
+      var fake = { name: idx, label: '', kind: f.item.kind, options: f.item.options, category: f.item.category, min: f.item.min, max: f.item.max };
+      var r = el('div', { 'class': 'row' });
+      var field = renderField(schema, fake, a, changed);
+      field.style.flex = '1';
+      r.appendChild(field);
+      r.appendChild(el('button', { 'class': 'sm', text: '\u2715', onclick: function () { remove(a, idx); } }));
+      return r;
+    }
+
+    function add() {
+      var a = arr();
+      if (f.item.kind === 'object') {
+        getDefaults(f.item.type).then(function (d) {
+          a.push(clone(d));
+          open[a.length - 1] = true;
+          draw();
+          changed();
+        }).catch(fail);
+      } else {
+        a.push(primitiveDefault(f.item));
+        draw();
+        changed();
+      }
+    }
+
+    function draw() {
+      wrap.innerHTML = '';
+      var a = arr();
+      a.forEach(function (item, idx) {
+        wrap.appendChild(f.item.kind === 'object' ? objectItem(a, item, idx) : simpleItem(a, idx));
+      });
+      wrap.appendChild(el('button', { text: '+ Add', onclick: add }));
+    }
+
+    draw();
+    return wrap;
+  }
+
+  // ---------------------------------------------------------------- the page
+
+  function markDirty() { S.dirty = true; $('dirty').style.display = ''; }
+  function markClean() { S.dirty = false; S.spellDirty = {}; $('dirty').style.display = 'none'; }
+
+  function normalize(r) {
+    r.definition = r.definition || {};
+    r.prefab = r.prefab || '';
+    r.deck = r.deck || { Count: 0, Guaranteed: 0 };
+    r.palette = r.palette || { FaceDownSymbol: '', FaceUpSymbol: '' };
+    r.components = r.components || {};
+    r.pending = r.pending || { LandSound: '', FaceDownLandSound: '' };
+    return r;
+  }
+
+  function section(title, nav) {
+    var id = 'sec-' + nav.length;
+    nav.push({ id: id, title: title });
+    var card = el('div', { 'class': 'card', id: id });
+    card.appendChild(el('h4', { text: title }));
+    return card;
+  }
+
+  function thumbBox(label, name) {
+    var box = el('div');
+    box.appendChild(el('div', { 'class': 'muted', text: label + (name ? ': ' + name : '') }));
+    if (!name) {
+      box.appendChild(el('div', { 'class': 'ph', text: 'none chosen' }));
+    } else {
+      var img = el('img', { src: FW.url('thumb', { id: name, size: 256, yaw: S.yaw, pitch: S.pitch }), alt: name });
+      img.onerror = function () { var ph = el('div', { 'class': 'ph', text: 'no picture' }); if (img.parentNode) img.parentNode.replaceChild(ph, img); };
+      box.appendChild(img);
+    }
+    return box;
+  }
+
+  function graphicsCard(nav) {
+    var card = section('Graphics', nav);
+    var body = el('div');
+    card.appendChild(body);
+
+    function draw() {
+      var rec = S.rec;
+      body.innerHTML = '';
+
+      body.appendChild(renderField(null, { name: 'prefab', label: 'Tile prefab', kind: 'asset', category: 'Tile',
+        tip: 'The tile prefab this tile type uses (the one whose MetaTile points at this definition). It decides which deck and palette entry is written.' },
+        rec, function () { markDirty(); draw(); }));
+
+      body.appendChild(el('div', { 'class': 'thumbs' }, [
+        thumbBox('Tile prefab', rec.prefab),
+        thumbBox('Face model', rec.definition.FaceModel)
+      ]));
+
+      var yaw = el('input', { type: 'range', min: '-180', max: '180', value: String(S.yaw) });
+      var pitch = el('input', { type: 'range', min: '10', max: '85', value: String(S.pitch) });
+      yaw.onchange = function () { S.yaw = parseInt(yaw.value, 10); draw(); };
+      pitch.onchange = function () { S.pitch = parseInt(pitch.value, 10); draw(); };
+      body.appendChild(el('div', { 'class': 'range' }, [el('span', { 'class': 'muted', text: 'Turn' }), yaw, el('span', { 'class': 'muted', text: 'Tilt' }), pitch]));
+
+      COMPONENTS.forEach(function (pair) {
+        var type = pair[0];
+        var d = el('details');
+        d.appendChild(el('summary', { text: pair[1] + '  (' + type + ' on the prefab)' }));
+        var comp = rec.components[type];
+
+        function reread() {
+          if (!rec.prefab) { toast('Choose a tile prefab first.'); return; }
+          FW.json('component', { prefab: rec.prefab, type: type }).then(function (values) {
+            if (!Object.keys(values).length) { toast('The prefab has no ' + type + '.'); return; }
+            rec.components[type] = values;
+            markDirty();
+            draw();
+          }).catch(fail);
+        }
+
+        if (comp) {
+          d.appendChild(renderObject(S.schemas[type], type, comp, { onChange: markDirty }));
+          d.appendChild(el('button', { text: 'Read again from the prefab', onclick: reread }));
+        } else {
+          d.appendChild(el('p', { 'class': 'muted', text: 'No values saved for this yet.' }));
+          d.appendChild(el('button', { text: 'Read from the prefab', onclick: reread }));
+        }
+        body.appendChild(d);
+      });
+
+      var pend = rec.pending;
+      body.appendChild(el('h4', { text: 'Not working yet', style: 'font-size:13px' }));
+      [['LandSound', 'Land sound (FMOD event path)'], ['FaceDownLandSound', 'Face-down land sound (FMOD event path)']].forEach(function (p) {
+        body.appendChild(renderField(null, { name: p[0], label: p[1], kind: 'string', uc: true }, pend, markDirty));
+      });
+      body.appendChild(el('div', { 'class': 'f' }, [el('label', { 'class': 'uc', text: 'Materials, textures and material overrides' })]));
+      body.appendChild(el('div', { 'class': 'f' }, [
+        el('label', { 'class': 'uc', text: 'Create a new tile prefab from the base tile' }),
+        el('button', { 'class': 'uc', text: 'Create', onclick: function () { FW.ui.toast('Not built yet.', true); } })
+      ]));
+    }
+
+    draw();
+    return card;
+  }
+
+  function loadSpell(id) {
+    if (S.spells[id]) return Promise.resolve(S.spells[id]);
+    return FW.json('spell/get', { id: id }).then(function (r) {
+      S.spells[id] = { found: true, rec: r };
+      return S.spells[id];
+    }, function () {
+      return { found: false };
+    });
+  }
+
+  function spellCard(nav) {
+    var card = section('Spell editor', nav);
+    var body = el('div');
+    card.appendChild(body);
+
+    function draw() {
+      body.innerHTML = '';
+      var def = S.rec.definition;
+      var shown = {};
+      [['Spell', 'Spell on this tile'], ['NeutralSpell', 'Neutral spell']].forEach(function (pair) {
+        var id = def[pair[0]];
+        var sub = el('div', { 'class': 'sub' });
+        sub.appendChild(el('div', { text: pair[1] + ': ' + (id || '(none)'), style: 'font-weight:600' }));
+        body.appendChild(sub);
+        if (!id) return;
+        if (shown[id]) { sub.appendChild(el('p', { 'class': 'muted', text: 'Same spell as above.' })); return; }
+        shown[id] = true;
+
+        loadSpell(id).then(function (s) {
+          if (!s.found) {
+            sub.appendChild(el('p', { 'class': 'muted', text: 'No editable record for this spell yet.' }));
+            sub.appendChild(el('button', { text: 'Import it from the project', onclick: function () {
+              FW.post('import', '', { spell: id }).then(function () { delete S.spells[id]; draw(); }).catch(fail);
+            } }));
+            return;
+          }
+          sub.appendChild(el('p', { 'class': 'muted', text: 'Every tile that uses this spell changes with it.' }));
+          s.rec.definition = s.rec.definition || {};
+          sub.appendChild(renderObject(S.schemas.SpellDefinition, 'SpellDefinition', s.rec.definition, { onChange: function () { S.spellDirty[id] = true; markDirty(); } }));
+        }).catch(fail);
+      });
+      if (!def.Spell && !def.NeutralSpell) body.appendChild(el('p', { 'class': 'muted', text: 'This tile has no spell. Choose one under Spells above.' }));
+    }
+
+    S.drawSpells = draw;
+    draw();
+    return card;
+  }
+
+  function symbolProblems() {
+    var p = S.rec.palette, out = [];
+    ['FaceDownSymbol', 'FaceUpSymbol'].forEach(function (k) {
+      var s = p[k] || '';
+      if (s === '') return;
+      if (s.length !== 1 || /\s/.test(s)) out.push(k + ' must be exactly one visible character.');
+      S.list.forEach(function (t) {
+        if (t.id === S.rec.id) return;
+        if (t.down === s || t.up === s) out.push("'" + s + "' is already used by " + (t.name || t.id) + '.');
+      });
+    });
+    return out;
+  }
+
+  function deckCard(nav) {
+    var card = section('Deck and map palette', nav);
+    var rec = S.rec;
+    var msg = el('div', { 'class': 'bad' });
+
+    function check() { msg.innerHTML = ''; symbolProblems().forEach(function (t) { msg.appendChild(el('div', { text: t })); }); }
+    function changed() { markDirty(); check(); }
+
+    card.appendChild(renderField(null, { name: 'Count', label: 'Tiles in the deck', kind: 'int', min: 0, tip: 'How many of this tile are dealt from the deck.' }, rec.deck, changed));
+    card.appendChild(renderField(null, { name: 'Guaranteed', label: 'Guaranteed', kind: 'int', min: 0, tip: 'How many of them are always dealt, before the rest are shuffled in.' }, rec.deck, changed));
+    card.appendChild(renderField(null, { name: 'FaceDownSymbol', label: 'Symbol, face down', kind: 'string', tip: 'The one character that places this tile face down in a text level.' }, rec.palette, changed));
+    card.appendChild(renderField(null, { name: 'FaceUpSymbol', label: 'Symbol, face up', kind: 'string', tip: 'The character for face up. For a double-sided tile use the same one, or leave it empty.' }, rec.palette, changed));
+    card.appendChild(msg);
+    card.appendChild(el('p', { 'class': 'muted', text: 'Apply writes these into the deck and the map palette assets, so the map editor and the text levels see them.' }));
+    check();
+    return card;
+  }
+
+  function renderTile() {
+    var work = $('work');
+    work.innerHTML = '';
+    var rec = S.rec;
+    var nav = [];
+
+    work.appendChild(el('h2', { text: (rec.definition.DisplayName || rec.id) }));
+    work.appendChild(el('div', { 'class': 'muted', text: 'Record: ' + rec.id + '.json' }));
+    var navEl = el('div', { id: 'nav' });
+    work.appendChild(navEl);
+
+    work.appendChild(renderObject(S.schemas.TileDefinition, 'TileDefinition', rec.definition, { nav: nav, onChange: function (f) {
+      markDirty();
+      if (f.name === 'Spell' || f.name === 'NeutralSpell') { if (S.drawSpells) S.drawSpells(); }
+      if (f.name === 'DisplayName') work.firstChild.textContent = rec.definition.DisplayName || rec.id;
+    } }));
+
+    work.appendChild(graphicsCard(nav));
+    work.appendChild(spellCard(nav));
+    work.appendChild(deckCard(nav));
+    work.appendChild(el('div', { id: 'result' }));
+
+    nav.forEach(function (n) {
+      navEl.appendChild(el('a', { text: n.title, onclick: function () { var t = document.getElementById(n.id); if (t) t.scrollIntoView(); } }));
+    });
+    drawActions();
+  }
+
+  function drawActions() {
+    var a = $('actions');
+    a.innerHTML = '';
+    a.style.display = S.rec ? 'flex' : 'none';
+    if (!S.rec) return;
+    a.appendChild(el('button', { 'class': 'primary', text: 'Save', onclick: function () { save().then(function () { toast(S.info.branch ? 'Saved in the branch (not on disk).' : 'Saved.'); }).catch(fail); } }));
+    a.appendChild(el('button', { text: 'Save and apply to the game', onclick: apply }));
+    a.appendChild(el('button', { text: 'Read again from the project', onclick: function () {
+      if (!confirm('Replace this record with what the project assets say now?')) return;
+      FW.post('import', '', { tile: S.rec.id }).then(function () { return openTile(S.rec.id, true); }).catch(fail);
+    } }));
+    a.appendChild(el('button', { text: 'Delete', onclick: remove }));
+    a.appendChild(el('span', { 'class': 'muted', text: S.info.branch ? 'Branch "' + S.info.branchName + '": nothing is saved to disk.' : '' }));
+  }
+
+  function save() {
+    var rec = S.rec;
+    var problems = symbolProblems();
+    if (problems.length) return Promise.reject(new Error(problems[0]));
+    return FW.post('save', JSON.stringify(rec), { id: rec.id }).then(function () {
+      var jobs = Object.keys(S.spellDirty).filter(function (k) { return S.spellDirty[k] && S.spells[k] && S.spells[k].found; }).map(function (k) {
+        return FW.post('spell/save', JSON.stringify(S.spells[k].rec), { id: k });
+      });
+      return Promise.all(jobs);
+    }).then(function () {
+      markClean();
+      return refreshList();
+    });
+  }
+
+  function apply() {
+    save().then(function () { return FW.post('apply', '', { id: S.rec.id }); }).then(function (text) {
+      var r = JSON.parse(text);
+      var box = $('result');
+      if (!box) return;
+      box.innerHTML = '';
+      r.notes.forEach(function (n) { box.appendChild(el('div', { 'class': 'good', text: n })); });
+      r.warnings.forEach(function (w) { box.appendChild(el('div', { 'class': 'warn', text: w })); });
+      if (!r.notes.length && !r.warnings.length) box.appendChild(el('div', { 'class': 'muted', text: 'Nothing to apply.' }));
+      box.scrollIntoView();
+      P.assets = {};
+      toast(r.warnings.length ? 'Applied, with ' + r.warnings.length + ' warning(s).' : 'Applied.');
+    }).catch(fail);
+  }
+
+  function remove() {
+    if (!S.rec || !confirm('Delete the record "' + S.rec.id + '"? (The game assets are not touched.)')) return;
+    FW.post('delete', '', { id: S.rec.id }).then(function () {
+      S.rec = null;
+      markClean();
+      $('work').innerHTML = '<p class="muted" style="padding:16px">Deleted.</p>';
+      drawActions();
+      return refreshList();
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------- list and opening
+
+  function drawList() {
+    var side = $('side');
+    side.innerHTML = '';
+    if (!S.list.length) side.appendChild(el('p', { 'class': 'muted', text: 'No tile records yet.' }));
+    S.list.forEach(function (t) {
+      var b = el('button', { 'class': 'tileBtn' + (S.rec && S.rec.id === t.id ? ' on' : '') });
+      if (t.prefab) {
+        var img = el('img', { src: FW.url('thumb', { id: t.prefab, size: 64, yaw: 30, pitch: 50 }), alt: '' });
+        img.onerror = function () { var ph = el('div', { 'class': 'ph' }); if (img.parentNode) img.parentNode.replaceChild(ph, img); };
+        b.appendChild(img);
+      } else {
+        b.appendChild(el('div', { 'class': 'ph' }));
+      }
+      b.appendChild(el('span', { text: t.name || t.id }));
+      b.appendChild(el('span', { 'class': 'sym', text: (t.down || '') + (t.up && t.up !== t.down ? ' ' + t.up : '') }));
+      b.onclick = function () { openTile(t.id); };
+      side.appendChild(b);
+    });
+  }
+
+  function refreshList() {
+    return FW.json('list').then(function (r) { S.list = r.tiles; drawList(); });
+  }
+
+  function openTile(id, force) {
+    if (!force && S.dirty && !confirm('Leave this tile? Unsaved changes will be lost.')) return Promise.resolve();
+    return Promise.all([FW.json('get', { id: id }), readyAll()]).then(function (res) {
+      S.rec = normalize(res[0]);
+      S.rec.id = id;
+      S.spells = {};
+      markClean();
+      renderTile();
+      drawList();
+    }).catch(fail);
+  }
+
+  function newTile() {
+    var id = (prompt('A short id for the new tile type (letters, digits, _ and -):') || '').trim();
+    if (!id) return;
+    if (!/^[A-Za-z0-9_-]{1,60}$/.test(id)) { toast('Only letters, digits, _ and - are allowed.', true); return; }
+    if (S.list.some(function (t) { return t.id === id; })) { toast('There is already a tile called ' + id + '.', true); return; }
+    Promise.all([getDefaults('TileDefinition'), readyAll()]).then(function (res) {
+      var def = clone(res[0]);
+      def.DisplayName = id;
+      S.rec = normalize({ id: id, prefab: '', definition: def });
+      S.spells = {};
+      markClean();
+      markDirty();
+      renderTile();
+      drawList();
+    }).catch(fail);
+  }
+
+  function importAll() {
+    if (!confirm('Make records from the tiles and spells in the project? Records with the same names are replaced.')) return;
+    FW.post('import', '').then(function (text) {
+      var r = JSON.parse(text);
+      toast('Imported ' + r.tiles + ' tile(s) and ' + r.spells + ' spell(s).');
+      P.assets = {};
+      return refreshList();
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------- state
+
+  function loadState() {
+    return FW.json('state').then(function (s) {
+      S.info = s;
+      var b = $('banner');
+      if (s.branch) {
+        b.style.display = 'block';
+        b.textContent = 'Branch "' + s.branchName + '": edits are shown but not saved to disk. Commit or discard it on the Project tab.';
+      } else {
+        b.style.display = 'none';
+      }
+      var n = $('notice');
+      var warnings = [];
+      if (!s.library) warnings.push('There is no FwAssetLibrary in the scene, so assets and pictures cannot be listed.');
+      if (!s.palette) warnings.push('No Tile Palette is assigned on the Tiles tab: Apply cannot write symbols.');
+      if (!s.deck) warnings.push('No Tile Deck is assigned on the Tiles tab: Apply cannot write deck counts.');
+      n.style.display = warnings.length ? 'block' : 'none';
+      n.textContent = warnings.join('  ');
+      if (S.rec) drawActions();
+    }).catch(fail);
+  }
+
+  $('helpbox').onchange = function () { document.body.className = this.checked ? 'showhelp' : ''; };
+  $('newbtn').onclick = newTile;
+  $('importbtn').onclick = importAll;
+
+  FW.on('project', function () { loadState(); refreshList().catch(fail); });
+  FW.on('reset', function () { loadState(); refreshList().catch(fail); });
+  FW.onVisible(function (on) { if (on) { loadState(); refreshList().catch(fail); } });
+
+  loadState();
+  refreshList().catch(fail);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>FX</title>
+<style>
+  body { display: flex; flex-direction: column; height: 100%; }
+  #top { flex: none; padding: 10px 12px; border-bottom: 1px solid #2c3040; background: #1a1d26; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #list { width: 220px; flex: none; overflow-y: auto; border-right: 1px solid #2c3040; padding: 8px; }
+  #list h4 { margin: 12px 4px 4px 4px; color: #7c8296; font-size: 12px; }
+  .mesh { display: block; width: 100%; text-align: left; margin: 2px 0; border-radius: 8px; padding: 8px 10px; background: transparent; border: 1px solid transparent; }
+  .mesh.on { background: #262a38; border-color: #4a6cf7; }
+  #edit { flex: 1; overflow-y: auto; padding: 10px; min-width: 0; }
+  details.slot { border: 1px solid #2c3040; border-radius: 10px; margin-bottom: 10px; background: #1a1d26; }
+  details.slot > summary { cursor: pointer; padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
+  .slotbody { padding: 4px 12px 12px 12px; }
+  .slotbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #262a38; color: #9aa3bd; }
+  .badge.var { background: #1f3a2a; color: #8fe3b0; }
+  .prop { display: grid; grid-template-columns: minmax(120px, 190px) 1fr 28px; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid #232736; }
+  .prop .lbl { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prop.over .lbl::before { content: '\25CF  '; color: #ffb454; }
+  .ctl { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .ctl input[type=range] { flex: 1; min-width: 80px; }
+  .ctl input[type=number] { width: 78px; }
+  .rv { padding: 2px 6px; }
+  .small { font-size: 13px; }
+  .burst { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 5px 0; border-top: 1px solid #232736; }
+  .burst label { font-size: 12px; color: #9aa3bd; display: flex; gap: 4px; align-items: center; }
+  .burst input { width: 62px; }
+  .fxhead { margin: 16px 2px 8px 2px; display: flex; gap: 10px; align-items: center; }
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="row">
+    <strong>FX</strong>
+    <span class="muted small grow" id="folders">...</span>
+    <label class="small">Variant name: FxMat_<input id="prefix" size="10"></label>
+    <button id="texbtn">Add particle texture</button>
+    <input type="file" id="texfile" accept="image/*" style="display:none">
+    <button id="rescan">Rescan</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <select id="open"></select>
+    <button id="openbtn">Open FX</button>
+    <label class="small">FX name <input id="fxname" size="14"></label>
+    <button id="save" class="primary">Save FX</button>
+    <button id="newfx">New FX</button>
+    <span class="grow"></span>
+    <button id="play">Play</button>
+    <button id="restart">Restart</button>
+    <button id="stop">Stop</button>
+  </div>
+</div>
+
+<div id="main">
+  <div id="list"></div>
+  <div id="edit"><p class="muted">Pick a mesh from the list.</p></div>
+</div>
+
+<script>
+(function () {
+  var state = null;
+  var openSlots = { 0: true };
+  var lastToast = -1;
+  var pending = {};
+
+  function $(id) { return document.getElementById(id); }
+  function fail(e) { FW.ui.toast(String(e && e.message ? e.message : e), true); }
+  function later() { setTimeout(refresh, 250); }
+
+  function refresh() {
+    FW.json('state').then(function (s) {
+      state = s;
+      if (s.tid !== lastToast) {
+        if (lastToast !== -1 && s.toast) FW.ui.toast(s.toast);
+        lastToast = s.tid;
+      }
+      draw();
+    }).catch(fail);
+  }
+
+  // Sends at most one request per property every 50 ms while a control is being dragged; the last value always goes out.
+  function send(key, sub, args) {
+    var p = pending[key];
+    if (p) { p.args = args; p.sub = sub; return; }
+    FW.post(sub, '', args).catch(fail);
+    pending[key] = { sub: sub, args: null };
+    setTimeout(function () {
+      var q = pending[key];
+      delete pending[key];
+      if (q && q.args) send(key, q.sub, q.args);
+    }, 50);
+  }
+
+  function setProp(slot, p, kind, value) {
+    send(slot + '/' + p.n, 'set', { slot: slot, n: p.n, k: kind, v: String(value) });
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function num(value, step, on) {
+    var i = el('input');
+    i.type = 'number';
+    i.step = step || 'any';
+    i.value = value;
+    i.onchange = function () { on(parseFloat(i.value) || 0); later(); };
+    return i;
+  }
+
+  function hex2(v) { var h = Math.max(0, Math.min(255, Math.round(v * 255))).toString(16); return h.length < 2 ? '0' + h : h; }
+
+  function controls(slot, p) {
+    var box = el('div', 'ctl');
+    var t = p.t;
+
+    if (t === 'b') {
+      var cb = el('input'); cb.type = 'checkbox'; cb.checked = p.v >= 0.5;
+      cb.onchange = function () { setProp(slot.i, p, 'f', cb.checked ? 1 : 0); later(); };
+      box.appendChild(cb);
+    } else if (t === 'r') {
+      var rg = el('input'); rg.type = 'range'; rg.min = p.min; rg.max = p.max; rg.step = (p.max - p.min) / 500; rg.value = p.v;
+      var rn = num(p.v, 'any', function (v) { rg.value = v; setProp(slot.i, p, 'f', v); });
+      rg.oninput = function () { rn.value = rg.value; setProp(slot.i, p, 'f', rg.value); };
+      rg.onchange = later;
+      box.appendChild(rg); box.appendChild(rn);
+    } else if (t === 'f') {
+      box.appendChild(num(p.v, 'any', function (v) { setProp(slot.i, p, 'f', v); }));
+    } else if (t === 'i') {
+      box.appendChild(num(p.v, '1', function (v) { setProp(slot.i, p, 'i', v); }));
+    } else if (t === 'c') {
+      var c = p.v, k = p.hdr ? Math.max(1, c[0], c[1], c[2]) : 1;
+      var pick = el('input'); pick.type = 'color';
+      pick.value = '#' + hex2(c[0] / k) + hex2(c[1] / k) + hex2(c[2] / k);
+      var inten = p.hdr ? num(k, 'any', function () {}) : null;
+      var alpha = num(c[3], 'any', function () {});
+      function sendColor() {
+        var h = pick.value, m = inten ? (parseFloat(inten.value) || 1) : 1;
+        var r = parseInt(h.substr(1, 2), 16) / 255 * m, g = parseInt(h.substr(3, 2), 16) / 255 * m, b = parseInt(h.substr(5, 2), 16) / 255 * m;
+        setProp(slot.i, p, 'c', r + ',' + g + ',' + b + ',' + (parseFloat(alpha.value) || 0));
+      }
+      pick.oninput = sendColor; pick.onchange = later;
+      alpha.onchange = function () { sendColor(); later(); };
+      box.appendChild(pick);
+      if (inten) { inten.title = 'HDR intensity'; inten.onchange = function () { sendColor(); later(); }; box.appendChild(inten); }
+      alpha.title = 'Alpha';
+      box.appendChild(alpha);
+    } else if (t === 'v') {
+      var fields = [];
+      function sendVec() { setProp(slot.i, p, 'v', fields.map(function (f) { return parseFloat(f.value) || 0; }).join(',')); }
+      for (var n = 0; n < 4; n++) {
+        var f = num(p.v[n], 'any', function () {});
+        f.style.width = '60px';
+        f.onchange = function () { sendVec(); later(); };
+        fields.push(f); box.appendChild(f);
+      }
+    } else {
+      var tsel = el('select');
+      var tnames = state.textures.slice();
+      if (p.v && tnames.indexOf(p.v) < 0) tnames.unshift(p.v);
+      var t0 = el('option', '', '(none)'); t0.value = ''; tsel.appendChild(t0);
+      tnames.forEach(function (n) { var o = el('option', '', n); o.value = n; tsel.appendChild(o); });
+      tsel.value = p.v;
+      tsel.onchange = function () { setProp(slot.i, p, 'x', tsel.value); later(); };
+      box.appendChild(tsel);
+    }
+    return box;
+  }
+
+  function drawSlot(slot) {
+    var d = el('details', 'slot');
+    d.open = !!openSlots[slot.i];
+    d.ontoggle = function () { openSlots[slot.i] = d.open; };
+
+    var sum = el('summary');
+    sum.appendChild(el('strong', '', 'Slot ' + slot.i));
+    sum.appendChild(el('span', 'grow', slot.mat || '(no material)'));
+    sum.appendChild(el('span', 'badge' + (slot.var ? ' var' : ''), slot.var ? 'variant of ' + slot.parent : 'base material'));
+    d.appendChild(sum);
+
+    var body = el('div', 'slotbody');
+    var bar = el('div', 'slotbar');
+
+    var sel = el('select');
+    var o0 = el('option', '', 'Base: ' + (slot.base || '(none)'));
+    o0.value = '';
+    sel.appendChild(o0);
+    state.variants.forEach(function (v) {
+      var o = el('option', '', v); o.value = v; sel.appendChild(o);
+    });
+    sel.value = slot.var ? slot.mat : '';
+    sel.onchange = function () { FW.post('pick', '', { slot: slot.i, m: sel.value }).then(later).catch(fail); };
+    bar.appendChild(sel);
+
+    var br = el('button', '', 'Branch new variant');
+    br.disabled = !slot.mat;
+    br.onclick = function () { FW.post('branch', '', { slot: slot.i }).then(later).catch(fail); };
+    bar.appendChild(br);
+
+    var ra = el('button', '', 'Revert all');
+    ra.disabled = !slot.var;
+    ra.onclick = function () { FW.post('revert', '', { slot: slot.i, n: '' }).then(later).catch(fail); };
+    bar.appendChild(ra);
+
+    bar.appendChild(el('span', 'muted small', slot.shader));
+    body.appendChild(bar);
+
+    if (!slot.props.length) body.appendChild(el('p', 'muted small', slot.mat ? 'This shader has no exposed properties.' : 'No material in this slot. The mesh has no prefab with painted materials next to it.'));
+
+    slot.props.forEach(function (p) {
+      var row = el('div', 'prop' + (p.o ? ' over' : ''));
+      var lbl = el('div', 'lbl', p.d || p.n);
+      lbl.title = p.n;
+      row.appendChild(lbl);
+      row.appendChild(controls(slot, p));
+      var rv = el('button', 'rv', '\u21A9');
+      rv.title = 'Revert to parent';
+      rv.style.visibility = p.o ? 'visible' : 'hidden';
+      rv.onclick = function () { FW.post('revert', '', { slot: slot.i, n: p.n }).then(later).catch(fail); };
+      row.appendChild(rv);
+      body.appendChild(row);
+    });
+
+    d.appendChild(body);
+    return d;
+  }
+
+
+  var openGroups = { Renderer: true, Main: true };
+
+  function fxSet(id, value) { send('fx/' + id, 'fxset', { id: id, v: String(value) }); }
+
+  function fxControl(p) {
+    var box = el('div', 'ctl');
+    var t = p.t;
+    if (t === 'b') {
+      var cb = el('input'); cb.type = 'checkbox'; cb.checked = p.v === '1';
+      cb.onchange = function () { fxSet(p.id, cb.checked ? 1 : 0); later(); };
+      box.appendChild(cb);
+    } else if (t === 'f' || t === 'i') {
+      var n = num(p.v, t === 'i' ? '1' : 'any', function (v) {
+        if (p.min !== undefined && v < p.min) v = p.min;
+        if (p.max !== undefined && v > p.max) v = p.max;
+        fxSet(p.id, v);
+      });
+      box.appendChild(n);
+    } else if (t === 'e') {
+      var sel = el('select');
+      p.o.forEach(function (name) { var o = el('option', '', name); o.value = name; sel.appendChild(o); });
+      sel.value = p.v;
+      sel.onchange = function () { fxSet(p.id, sel.value); later(); };
+      box.appendChild(sel);
+    } else if (t === 'mm') {
+      if (p.v === 'x') { box.appendChild(el('span', 'muted small', 'curve (edit in Unity)')); return box; }
+      var parts = p.v.split('|');
+      var mode = el('select');
+      [['c', 'Constant'], ['r', 'Random between']].forEach(function (m) { var o = el('option', '', m[1]); o.value = m[0]; mode.appendChild(o); });
+      mode.value = parts[0];
+      var a = num(parts[1], 'any', function () {}), b = num(parts.length > 2 ? parts[2] : parts[1], 'any', function () {});
+      b.style.display = parts[0] === 'r' ? '' : 'none';
+      function sendMM() {
+        var av = parseFloat(a.value) || 0, bv = parseFloat(b.value) || 0;
+        fxSet(p.id, mode.value === 'r' ? 'r|' + av + '|' + bv : 'c|' + av);
+      }
+      mode.onchange = function () { b.style.display = mode.value === 'r' ? '' : 'none'; sendMM(); later(); };
+      a.onchange = function () { sendMM(); later(); };
+      b.onchange = function () { sendMM(); later(); };
+      box.appendChild(mode); box.appendChild(a); box.appendChild(b);
+    } else if (t === 'c') {
+      if (p.v === 'x') { box.appendChild(el('span', 'muted small', 'gradient (edit in Unity)')); return box; }
+      var c = p.v.split(',').map(parseFloat);
+      var pick = el('input'); pick.type = 'color';
+      pick.value = '#' + hex2(c[0]) + hex2(c[1]) + hex2(c[2]);
+      var alpha = num(c[3], 'any', function () {});
+      alpha.title = 'Alpha';
+      function sendC() {
+        var h = pick.value;
+        fxSet(p.id, [parseInt(h.substr(1, 2), 16) / 255, parseInt(h.substr(3, 2), 16) / 255, parseInt(h.substr(5, 2), 16) / 255, parseFloat(alpha.value) || 0].join(','));
+      }
+      pick.oninput = sendC; pick.onchange = later;
+      alpha.onchange = function () { sendC(); later(); };
+      box.appendChild(pick); box.appendChild(alpha);
+    } else if (t === 'v3') {
+      var f3 = [];
+      var vals = p.v.split(',');
+      function sendV() { fxSet(p.id, f3.map(function (f) { return parseFloat(f.value) || 0; }).join(',')); }
+      for (var k = 0; k < 3; k++) {
+        var f = num(vals[k], 'any', function () {});
+        f.style.width = '70px';
+        f.onchange = function () { sendV(); later(); };
+        f3.push(f); box.appendChild(f);
+      }
+    }
+    return box;
+  }
+
+  function burstRow(b, i) {
+    var row = el('div', 'burst');
+    [['time', 'Time'], ['min', 'Min'], ['max', 'Max'], ['cycles', 'Cycles'], ['every', 'Every'], ['p', 'Chance']].forEach(function (f) {
+      var lab = el('label', '', f[1]);
+      var inp = num(b[f[0]], 'any', function (v) { FW.post('burst', '', { i: i, f: f[0], v: v }).catch(fail); });
+      lab.appendChild(inp);
+      row.appendChild(lab);
+    });
+    var del = el('button', '', 'Delete');
+    del.onclick = function () { FW.post('burstdel', '', { i: i }).then(later).catch(fail); };
+    row.appendChild(del);
+    return row;
+  }
+
+  function drawFx(parent) {
+    var fx = state.fx;
+    var head = el('div', 'fxhead');
+    head.appendChild(el('strong', '', 'Particle system'));
+    head.appendChild(el('span', 'badge', fx.path ? fx.path.split('/').pop() : 'not saved yet'));
+    if (fx.dirty) head.appendChild(el('span', 'badge', 'unsaved changes'));
+    parent.appendChild(head);
+
+    var groups = [];
+    var byGroup = {};
+    fx.params.forEach(function (p) {
+      if (!byGroup[p.g]) { byGroup[p.g] = []; groups.push(p.g); }
+      byGroup[p.g].push(p);
+    });
+
+    groups.forEach(function (g) {
+      var d = el('details', 'slot');
+      d.open = !!openGroups[g];
+      d.ontoggle = function () { openGroups[g] = d.open; };
+      d.appendChild(el('summary', '', g));
+      var body = el('div', 'slotbody');
+
+      byGroup[g].forEach(function (p) {
+        var row = el('div', 'prop');
+        row.style.gridTemplateColumns = 'minmax(120px, 190px) 1fr';
+        row.appendChild(el('div', 'lbl', p.l));
+        row.appendChild(fxControl(p));
+        body.appendChild(row);
+      });
+
+      if (g === 'Emission') {
+        body.appendChild(el('div', 'small muted', 'Bursts'));
+        fx.bursts.forEach(function (b, i) { body.appendChild(burstRow(b, i)); });
+        var add = el('button', '', 'Add burst');
+        add.onclick = function () { FW.post('burstadd', '').then(later).catch(fail); };
+        body.appendChild(add);
+      }
+      if (g === 'Color over lifetime') {
+        body.appendChild(el('p', 'small muted', 'The gradient is edited in Unity for now.'));
+      }
+      if (g === 'Renderer') {
+        body.appendChild(el('p', 'small muted', 'Mesh and materials come from the slots above. Vertex streams: ' + (fx.streams.length ? fx.streams.join(', ') : 'none')));
+      }
+      d.appendChild(body);
+      parent.appendChild(d);
+    });
+  }
+
+  function draw() {
+    if (!state.editor) {
+      $('edit').innerHTML = '';
+      $('edit').appendChild(el('p', 'muted', 'The FX tab edits project assets, so it only works in the Unity editor.'));
+      return;
+    }
+    $('folders').textContent = state.meshFolder + ' \u2192 ' + state.variantFolder + (state.preview ? '' : '  (no preview point set)');
+    if (document.activeElement !== $('prefix')) $('prefix').value = state.prefix;
+    if (document.activeElement !== $('fxname')) $('fxname').value = state.fx.name;
+    var op = $('open');
+    if (document.activeElement !== op) {
+      op.innerHTML = '';
+      var o0 = el('option', '', state.prefabs.length ? 'Open a saved FX...' : 'No saved FX in ' + state.prefabFolder);
+      o0.value = '';
+      op.appendChild(o0);
+      state.prefabs.forEach(function (n) { var o = el('option', '', n); o.value = n; op.appendChild(o); });
+    }
+    $('save').disabled = !state.fx.has;
+    $('newfx').disabled = !state.sel;
+    $('play').disabled = $('restart').disabled = $('stop').disabled = !state.fx.has;
+
+    var list = $('list');
+    list.innerHTML = '';
+    list.appendChild(el('h4', '', 'Meshes'));
+    if (!state.meshes.length) list.appendChild(el('p', 'muted small', 'No meshes in ' + state.meshFolder + '.'));
+    state.meshes.forEach(function (m) {
+      var b = el('button', 'mesh' + (state.sel === m.p ? ' on' : ''), m.n);
+      b.onclick = function () {
+        if (state.fx.dirty && !confirm('Discard the unsaved FX?')) return;
+        openSlots = { 0: true };
+        FW.post('select', '', { p: m.p }).then(later).catch(fail);
+      };
+      list.appendChild(b);
+    });
+
+    var edit = $('edit');
+    edit.innerHTML = '';
+    if (!state.sel) { edit.appendChild(el('p', 'muted', 'Pick a mesh from the list.')); return; }
+    state.slots.forEach(function (slot) { edit.appendChild(drawSlot(slot)); });
+    if (state.fx.has) drawFx(edit);
+  }
+
+  $('save').onclick = function () { FW.post('fxsave', '', { name: $('fxname').value.trim() }).then(later).catch(fail); };
+  $('newfx').onclick = function () {
+    if (state.fx.dirty && !confirm('Discard the unsaved FX?')) return;
+    FW.post('fxnew', '').then(later).catch(fail);
+  };
+  $('openbtn').onclick = function () {
+    var name = $('open').value;
+    if (!name) { FW.ui.toast('Pick a saved FX first.', true); return; }
+    if (state.fx.dirty && !confirm('Discard the unsaved FX?')) return;
+    FW.post('fxopen', '', { name: name }).then(later).catch(fail);
+  };
+  $('play').onclick = function () { FW.post('fxplay', '', { m: 'play' }).catch(fail); };
+  $('restart').onclick = function () { FW.post('fxplay', '', { m: 'restart' }).catch(fail); };
+  $('stop').onclick = function () { FW.post('fxplay', '', { m: 'stop' }).catch(fail); };
+  function toPng(file) {
+    if (file.type === 'image/png') return Promise.resolve(file);
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { if (b) res(b); else rej(new Error('Could not convert the picture to PNG.')); }, 'image/png');
+      };
+      img.onerror = function () { rej(new Error('Could not read the picture.')); };
+      img.src = url;
+    });
+  }
+
+  $('texbtn').onclick = function () { $('texfile').click(); };
+  $('texfile').onchange = function () {
+    var f = $('texfile').files[0];
+    $('texfile').value = '';
+    if (!f) return;
+    var base = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '');
+    var name = prompt('Texture name', base);
+    if (!name) return;
+    toPng(f).then(function (blob) {
+      return fetch('texupload?name=' + encodeURIComponent(name), { method: 'POST', body: blob });
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) throw new Error(j.error);
+      FW.ui.toast('Added ' + j.name);
+      later();
+    }).catch(fail);
+  };
+
+  $('rescan').onclick = function () { FW.post('rescan', '').then(later).catch(fail); };
+  $('prefix').onchange = function () { FW.post('prefix', '', { v: $('prefix').value.trim() }).then(later).catch(fail); };
+
+  FW.onVisible(function (on) { if (on) refresh(); });
+  FW.on('reset', function () { refresh(); });
+  refresh();
+})();
+</script>
+</body>
+</html>

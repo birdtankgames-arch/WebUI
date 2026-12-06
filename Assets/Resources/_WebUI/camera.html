@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Camera</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  #wrap { display: flex; height: 100%; }
+  .col { flex: 1 1 340px; min-width: 0; height: 100%; overflow-y: auto; box-sizing: border-box; padding: 6px 14px 40px 14px; }
+  #left { max-width: 440px; border-right: 1px solid #2c3040; }
+  h4 { margin: 16px 0 4px 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #7c8296; }
+  label { display: block; font-size: 13px; color: #b6bcc8; margin-top: 8px; }
+  label span { margin-right: 6px; }
+  label b { color: #e8eaf0; font-weight: 600; }
+  input[type=range] { width: 100%; height: 34px; padding: 0; margin: 0; }
+  input[type=text], select { width: 100%; box-sizing: border-box; min-height: 38px; }
+  input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; padding: 0; }
+  input:disabled { opacity: .35; }
+  .shots { display: flex; flex-wrap: wrap; gap: 6px; }
+  .shots button { flex: 1 1 auto; }
+  button.on { background: #4a6cf7; border-color: #4a6cf7; color: #fff; }
+  button.play { background: #2c6e3d; border-color: #3f9a56; color: #fff; }
+  button.danger { background: #6b2b2b; border-color: #8f4040; }
+  .hint { margin-top: 8px; font-size: 12px; color: #7c8296; line-height: 1.4; }
+  .gap { margin-top: 8px; }
+  @media (max-width: 760px) {
+    #wrap { display: block; overflow-y: auto; }
+    .col { height: auto; overflow: visible; max-width: none; border-right: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div class="col" id="left"></div>
+  <div class="col" id="right"></div>
+</div>
+
+<script>
+(function () {
+  // The game camera: where it sits at each end of the zoom, and saved shots (views relative to the scene focus point).
+  // Every change goes to the game as it happens, so the sliders move the real camera.
+  var CAM = null;              // settings and shots, as the game sent them
+  var camSel = -1;             // the shot being edited
+  var camPlaying = -1;         // the shot the game is showing
+  var sendTimer = 0;
+  var EASES = ['Smooth', 'Linear', 'Ease in', 'Ease out', 'Ease in-out'];
+  var left = document.getElementById('left'), right = document.getElementById('right');
+
+  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+  function fail(e) { FW.ui.toast(String(e && e.message ? e.message : e), true); }
+  function shot() { return CAM && CAM.shots[camSel]; }
+
+  function newShot(n) {
+    return { name: 'Shot ' + n, zoom: 0.6, pitch: 40, yaw: 0, yawRelativeToFocus: false, fov: 0, orthoAmount: -1,
+             offset: { x: 0, y: 0, z: 0 }, screenOffset: -1, duration: 1.2, ease: 0, lockInput: true };
+  }
+
+  function take(j) {
+    CAM = j.profile;
+    camPlaying = j.active;
+    if (camSel >= CAM.shots.length) camSel = CAM.shots.length - 1;
+    if (camSel < 0 && CAM.shots.length) camSel = 0;
+    build();
+  }
+
+  function load() {
+    FW.json('state').then(take).catch(function (e) {
+      left.innerHTML = '<p class="muted">Cannot reach the game camera: ' + esc(e.message || e) + '</p>';
+      right.innerHTML = '';
+    });
+  }
+
+  // Sends the whole camera setup. Quick successive edits fold into one request.
+  function send() {
+    if (sendTimer) return;
+    sendTimer = setTimeout(function () {
+      sendTimer = 0;
+      if (CAM) FW.post('apply', JSON.stringify(CAM)).catch(fail);
+    }, 80);
+  }
+  function sendNow() {
+    clearTimeout(sendTimer); sendTimer = 0;
+    return FW.post('apply', JSON.stringify(CAM));
+  }
+
+  function slider(scope, key, label, min, max, step, obj, sub) {
+    var v = sub ? obj[key][sub] : obj[key];
+    var id = scope + '.' + key + (sub ? '.' + sub : '');
+    return '<label><span>' + label + '</span><b data-lab="' + id + '">' + (+v).toFixed(2) + '</b></label>' +
+      '<input type="range" data-s="' + scope + '" data-k="' + key + '"' + (sub ? ' data-sub="' + sub + '"' : '') +
+      ' min="' + min + '" max="' + max + '" step="' + step + '" value="' + v + '">';
+  }
+
+  // A slider with an "automatic" tick-box: ticked means the game works the value out itself.
+  function autoSlider(key, label, min, max, step, sh, thr, offVal, onVal, autoText) {
+    var off = sh[key] < thr;
+    return '<div class="row gap"><label style="margin:0" class="grow"><span>' + label + '</span><b data-lab="s.' + key + '">' +
+      (off ? autoText : (+sh[key]).toFixed(2)) + '</b></label>' +
+      '<label style="margin:0"><input type="checkbox" data-auto="' + key + '" data-off="' + offVal + '" data-on="' + onVal + '"' + (off ? ' checked' : '') + '> ' + autoText + '</label></div>' +
+      '<input type="range" data-s="s" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + (off ? onVal : sh[key]) + '"' + (off ? ' disabled' : '') + '>';
+  }
+
+  function build() {
+    if (!CAM) return;
+    var lt = left.scrollTop, rt = right.scrollTop;
+    var h = '';
+
+    h += '<h4>Zoomed in (near end)</h4>' +
+      slider('p', 'perspectivePitch', 'Pitch', 5, 90, 1, CAM) +
+      slider('p', 'perspectiveYawOffset', 'Turn', -180, 180, 1, CAM);
+    h += '<h4>Zoomed out (far end)</h4>' +
+      slider('p', 'orthographicPitch', 'Pitch', 5, 90, 1, CAM) +
+      slider('p', 'orthographicYawOffset', 'Turn', -180, 180, 1, CAM);
+    h += '<h4>Where the ends are</h4>' +
+      slider('p', 'rotationNearZoom', 'Near end at zoom', 0.1, 4, 0.01, CAM) +
+      slider('p', 'rotationFarZoom', 'Far end at zoom', 0.1, 4, 0.01, CAM) +
+      slider('p', 'minZoom', 'Closest zoom', 0.1, 4, 0.01, CAM) +
+      slider('p', 'maxZoom', 'Furthest zoom', 0.1, 4, 0.01, CAM);
+    h += '<h4>Flat view blend</h4>' +
+      slider('p', 'perspectiveZoom', 'Fully 3D at zoom', 0.1, 4, 0.01, CAM) +
+      slider('p', 'orthographicZoom', 'Fully flat at zoom', 0.1, 4, 0.01, CAM);
+    h += '<h4>Framing</h4>' +
+      slider('p', 'verticalScreenOffset', 'Focus height on screen', 0, 0.3, 0.005, CAM) +
+      slider('p', 'moveTime', 'Pan time (s)', 0, 3, 0.05, CAM) +
+      slider('p', 'maxLeadDistance', 'Mouse lead limit', 0, 30, 0.5, CAM);
+    h += '<h4>Camera file</h4><div class="row"><button data-act="save" class="primary">Save</button><button data-act="load">Load saved</button></div>' +
+      '<div class="hint">Saved in the Project tab as camera / profile.json (a branch keeps it in memory until you commit). It is loaded every time the game starts.</div>';
+    left.innerHTML = h;
+
+    h = '<h4>Shots</h4><div class="shots">';
+    CAM.shots.forEach(function (s, i) {
+      h += '<button data-act="sel" data-i="' + i + '"' + (i === camSel ? ' class="on"' : '') + '>' + (i === camPlaying ? '▶ ' : '') + esc(s.name) + '</button>';
+    });
+    h += '</div><div class="row gap"><button data-act="add">+ New shot</button><button data-act="capNew">+ From current view</button></div>';
+
+    var sh = shot();
+    if (sh) {
+      h += '<label><span>Name (game code plays it by this name)</span></label><input type="text" data-name="1" value="' + esc(sh.name) + '">';
+      h += slider('s', 'zoom', 'Distance (zoom)', 0.1, 4, 0.01, sh);
+      h += slider('s', 'pitch', 'Pitch', 5, 90, 1, sh);
+      h += slider('s', 'yaw', 'Turn', -180, 180, 1, sh);
+      h += '<label><input type="checkbox" data-flag="yawRelativeToFocus"' + (sh.yawRelativeToFocus ? ' checked' : '') + '> Turn is measured from the way the focus object faces</label>';
+      h += autoSlider('fov', 'Field of view', 10, 90, 1, sh, 1, 0, 50, 'default');
+      h += autoSlider('orthoAmount', 'Flatness (0 = 3D, 1 = flat)', 0, 1, 0.01, sh, 0, -1, 0, 'auto');
+      h += autoSlider('screenOffset', 'Focus height on screen', 0, 0.4, 0.005, sh, 0, -1, 0.1, 'default');
+      h += '<h4>Move the look-at point</h4>' +
+        slider('s', 'offset', 'Right', -20, 20, 0.1, sh, 'x') +
+        slider('s', 'offset', 'Up', -20, 20, 0.1, sh, 'y') +
+        slider('s', 'offset', 'Forward', -20, 20, 0.1, sh, 'z');
+      h += slider('s', 'duration', 'Seconds to move in', 0, 6, 0.05, sh);
+      h += '<label><span>Easing</span></label><select data-ease="1">' +
+        EASES.map(function (n, i) { return '<option value="' + i + '"' + (+sh.ease === i ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
+      h += '<label><input type="checkbox" data-flag="lockInput"' + (sh.lockInput ? ' checked' : '') + '> Ignore pan and zoom while this shot is up</label>';
+
+      h += '<div class="row gap" style="margin-top:12px"><button class="play grow" data-act="play">Play in game</button><button class="grow" data-act="back">Back to normal</button></div>';
+      h += '<div class="row gap"><button class="grow" data-act="capOver">Set from current view</button></div>';
+      h += '<div class="row gap"><button class="grow" data-act="dup">Duplicate</button><button class="danger grow" data-act="del">Delete</button></div>';
+      h += '<div class="hint">Shots are relative to the scene focus point. While one is playing, the sliders move the real camera. ' +
+        'From game code: <code>BoardCameraFocus.PlayShot("' + esc(sh.name) + '", npcTransform)</code>, then <code>ClearShot()</code>.</div>';
+    } else {
+      h += '<p class="muted">No shots yet. Add one, or capture the camera as it is now.</p>';
+    }
+    right.innerHTML = h;
+    left.scrollTop = lt; right.scrollTop = rt;
+  }
+
+  function label(id, text) {
+    var b = document.querySelector('[data-lab="' + id + '"]');
+    if (b) b.textContent = text;
+  }
+
+  function onInput(e) {
+    var t = e.target;
+    if (!CAM || t.type !== 'range') return;
+    var obj = t.getAttribute('data-s') === 'p' ? CAM : shot();
+    if (!obj) return;
+    var k = t.getAttribute('data-k'), sub = t.getAttribute('data-sub'), v = +t.value;
+    if (sub) obj[k][sub] = v; else obj[k] = v;
+    label(t.getAttribute('data-s') + '.' + k + (sub ? '.' + sub : ''), v.toFixed(2));
+    send();
+  }
+
+  function onChange(e) {
+    var t = e.target;
+    if (!CAM) return;
+    var sh = shot();
+    if (t.hasAttribute('data-name') && sh) { sh.name = t.value || 'Shot'; send(); build(); }
+    else if (t.hasAttribute('data-ease') && sh) { sh.ease = +t.value; send(); }
+    else if (t.hasAttribute('data-flag') && sh) { sh[t.getAttribute('data-flag')] = t.checked; send(); }
+    else if (t.hasAttribute('data-auto') && sh) {
+      sh[t.getAttribute('data-auto')] = +t.getAttribute(t.checked ? 'data-off' : 'data-on');
+      send(); build();
+    }
+  }
+
+  function onClick(e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b || !CAM) return;
+    var act = b.getAttribute('data-act'), sh = shot();
+
+    if (act === 'sel') { camSel = +b.getAttribute('data-i'); build(); }
+    else if (act === 'add') { CAM.shots.push(newShot(CAM.shots.length + 1)); camSel = CAM.shots.length - 1; send(); build(); }
+    else if (act === 'dup' && sh) {
+      var c = JSON.parse(JSON.stringify(sh)); c.name = sh.name + ' copy';
+      CAM.shots.push(c); camSel = CAM.shots.length - 1; send(); build();
+    }
+    else if (act === 'del' && sh) {
+      if (!confirm('Delete the shot "' + sh.name + '"?')) return;
+      var wasPlaying = camPlaying >= 0;   // the list changes under the playing shot, so go back to normal
+      camPlaying = -1;
+      CAM.shots.splice(camSel, 1);
+      camSel = Math.min(camSel, CAM.shots.length - 1);
+      sendNow().then(function () { if (wasPlaying) return FW.get('clear'); }).catch(fail);
+      build();
+    }
+    else if (act === 'play' && sh) {
+      sendNow().then(function () { return FW.get('play', { i: camSel }); }).then(function () { camPlaying = camSel; build(); }).catch(fail);
+    }
+    else if (act === 'back') {
+      FW.get('clear').then(function () { camPlaying = -1; build(); }).catch(fail);
+    }
+    else if (act === 'capNew' || act === 'capOver') {
+      var name = act === 'capOver' && sh ? sh.name : 'Shot ' + (CAM.shots.length + 1);
+      FW.json('capture', { name: name }).then(function (s) {
+        if (act === 'capOver' && sh) CAM.shots[camSel] = s;
+        else { CAM.shots.push(s); camSel = CAM.shots.length - 1; }
+        send(); build();
+        FW.ui.toast(act === 'capOver' ? 'Shot set from the current view' : 'Shot added from the current view');
+      }).catch(fail);
+    }
+    else if (act === 'save') {
+      sendNow().then(function () { return FW.post('save', ''); }).then(function () { FW.ui.toast('Camera saved'); }).catch(fail);
+    }
+    else if (act === 'load') {
+      FW.json('load').then(function (j) { take(j); FW.ui.toast('Loaded the saved camera'); }).catch(fail);
+    }
+  }
+
+  [left, right].forEach(function (c) {
+    c.addEventListener('input', onInput);
+    c.addEventListener('change', onChange);
+    c.addEventListener('click', onClick);
+  });
+
+  FW.onVisible(function (on) { if (on) load(); });
+  FW.on('reset', load);
+  load();
+})();
+</script>
+</body>
+</html>
